@@ -74,6 +74,29 @@ class ReleaseTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "already"):
                 r.check_remote("v1.0.0", SHA)
 
+    def test_ma_draft_describes_only_the_windows_inventory(self):
+        tag = "v0.2.0"
+        env = environment("ma", tag)
+        env["GITHUB_RUN_ID"] = "42"
+        with tempfile.TemporaryDirectory() as tmp, contextlib.chdir(tmp), patch.dict(r.os.environ, env), \
+                patch.object(r, "check_remote"), patch.object(r, "verify_file") as verify, \
+                patch.object(r.subprocess, "check_output", side_effect=RuntimeError("stop before upload")) as post:
+            dest = Path("reviewed/files")
+            dest.mkdir(parents=True)
+            for name in r.inventory("ma", tag)["windows-x64"]:
+                (dest / name).write_bytes(b"fixture")
+            with self.assertRaisesRegex(RuntimeError, "stop before upload"):
+                r.release("ma", tag, SHA)
+            self.assertEqual(verify.call_count, 5)
+            body = json.loads(post.call_args.kwargs["input"])
+            self.assertTrue(body["draft"])
+            self.assertFalse(body["prerelease"])
+            self.assertEqual(body["name"], "Marginal Advantage v0.2.0")
+            self.assertIn("Windows x64", body["body"])
+            self.assertIn("macOS and Linux are unsupported", body["body"])
+            self.assertIn("/tree/" + SHA, body["body"])
+            self.assertIn("/actions/runs/42", body["body"])
+
     def test_ninja_draft_requires_provenance_before_post(self):
         tag = "v2.0.0-rc.1"
         env = environment("ninjalooter", tag)
