@@ -47,9 +47,31 @@ Use the environment variables `APPLE_TEAM_ID` (for the expected-team-id input),
 `APPLE_API_KEY_ID` and `APPLE_API_ISSUER_ID`. Supply the step with secrets
 `MACOS_CERTIFICATE_P12_BASE64`, `MACOS_CERTIFICATE_PASSWORD` and
 `APPLE_API_KEY_P8_BASE64`. Never cache the signing folder or place credentials
-in the staging tree. The app must work under the hardened runtime without
-custom entitlements. The action checks Apple acceptance, staples the ticket
+in the staging tree. The action checks Apple acceptance, staples the ticket
 and verifies Gatekeeper before exposing the final DMG.
+
+### Application entitlements
+
+Omit the optional `entitlements` input to request no exceptions. To enable
+boolean entitlements, put a JSON array of names under `with` in the caller.
+For example, the proxy requests these two hardened runtime exceptions.
+
+```yaml
+with:
+  entitlements: |
+    [
+      "com.apple.security.cs.allow-jit",
+      "com.apple.security.cs.allow-unsigned-executable-memory"
+    ]
+```
+
+For explicit values, use a JSON object such as
+`entitlements: '{"com.apple.security.application-groups":["group.example.shared"]}'`.
+Keys are chosen by the caller. Review them with the tagged code. Apple may
+require separate authorization or provisioning for particular capabilities.
+The action generates a temporary plist and verifies every signed architecture
+against the exact request. Only the top-level app receives these entitlements.
+The disk image and nested libraries are signed separately.
 
 ## Verification
 

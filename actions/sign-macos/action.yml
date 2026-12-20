@@ -16,6 +16,10 @@ inputs:
   expected-team-id:
     description: Expected ten-character Apple Developer Team ID
     required: true
+  entitlements:
+    description: JSON array of names to enable or a JSON object with explicit entitlement values for the main app
+    required: false
+    default: '[]'
 runs:
   using: composite
   steps:
@@ -27,6 +31,7 @@ runs:
         VOLUME_NAME: ${{ inputs.volume-name }}
         OUTPUT_DMG: ${{ inputs.output-dmg }}
         APPLE_TEAM_ID: ${{ inputs.expected-team-id }}
+        APP_ENTITLEMENTS: ${{ inputs.entitlements }}
       run: |
         set +x
         unset BASH_ENV ENV CDPATH

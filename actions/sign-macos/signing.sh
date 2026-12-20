@@ -139,6 +139,7 @@ verify_developer_id() {
     if [[ $product == *.app ]]; then
         codesign --verify --deep --strict --all-architectures -R="$requirement" "$product"
         for arch in $archs; do
+            python3 -I -B "$GITHUB_ACTION_PATH/entitlements.py" verify "$product" "$arch"
             details=$(codesign --display --verbose=4 --architecture "$arch" "$product" 2>&1)
             grep -q '^Timestamp=.' <<<"$details" || die "Missing secure $arch timestamp"
             grep -Eq 'flags=0x[[:xdigit:]]+\([^)]*runtime' <<<"$details" || die "Missing $arch hardened runtime"
@@ -173,6 +174,8 @@ cleanup_signing() {
 }
 trap cleanup_signing EXIT
 trap 'exit 1' HUP INT TERM
+plist="$private/entitlements.plist"
+python3 -I -B "$GITHUB_ACTION_PATH/entitlements.py" write "$plist"
 (umask 077; printf '%s' "$MACOS_CERTIFICATE_P12_BASE64" | base64 -D > "$private/signing.p12")
 [[ -s $private/signing.p12 ]] || die "Missing decoded certificate"
 unset MACOS_CERTIFICATE_P12_BASE64
@@ -209,7 +212,11 @@ while IFS= read -r target; do
     codesign --force --sign "$identity" --timestamp --options runtime "$target"
     codesign --verify --strict --all-architectures -R="$requirement" "$target"
 done <<<"$targets"
-codesign --force --sign "$identity" --timestamp --options runtime "$APP_PATH"
+app_options=(--force --sign "$identity" --timestamp --options runtime)
+if [[ -f $plist ]]; then
+    app_options+=(--entitlements "$plist")
+fi
+codesign "${app_options[@]}" "$APP_PATH"
 echo "Verifying every architecture"
 verify_developer_id "$APP_PATH"
 echo "Packaging and signing the image"
