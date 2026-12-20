@@ -15,6 +15,10 @@ def environment(app, tag):
 
 
 class ReleaseTests(unittest.TestCase):
+    def test_native_proxy_history(self):
+        app, branch, *_ = r.identity(environment("proxy", "v2.0.1"))
+        self.assertEqual((app, branch), ("proxy", "main"))
+
     def test_refs(self):
         for app, tag in (("launcher", "v0.1.0-rc.2"), ("ma", "v1.2.3"), ("proxy", "v2.0.0-rc.1")):
             env = environment(app, tag)

@@ -15,7 +15,7 @@ import zipfile
 PROJECTS = {
     "launcher": ("eq-launcher", "main", "package-*"),
     "ma": ("eq-client", "main", "windows-x64"),
-    "proxy": ("p99-login-proxy", "rust", "*-release"),
+    "proxy": ("p99-login-proxy", "main", "*-release"),
 }
 N = r"(?:0|[1-9][0-9]*)"
 VERSION = rf"v{N}\.{N}\.{N}"
