@@ -198,9 +198,12 @@ def release(app, tag, sha):
     check_remote(tag, sha)
     base = "https://github.com/" + repo
     build = base + "/actions/runs/" + os.environ["GITHUB_RUN_ID"]
-    title = {"launcher": "EQ Launcher " + tag, "ma": "MA Client " + tag, "proxy": tag[1:],
+    title = {"launcher": "EQ Launcher " + tag, "ma": "Marginal Advantage " + tag, "proxy": tag[1:],
              "ninjalooter": "NinjaLooter " + tag}[app]
     notes = f"[Source]({base}/tree/{sha}) · [Build and provenance]({build})"
+    if app == "ma":
+        notes = ("This release includes the Windows x64 client. "
+                 "**macOS and Linux are unsupported** while development continues.\n\n" + notes)
     if app == "launcher":
         ci = str(int(os.environ["CI_RUN"]))
         notes = Path("source/.github/DRAFT.md").read_text()
