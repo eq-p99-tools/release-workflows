@@ -175,9 +175,14 @@ class MaTests(unittest.TestCase):
             self.assertTrue(body["draft"])
             self.assertFalse(body["prerelease"])
             self.assertEqual(body["name"], "Marginal Advantage v0.2.0")
-            for text in ("Windows x64", "Linux x86_64 AppImage", "No macOS package", "/tree/" + SHA,
-                         "/actions/runs/42"):
-                self.assertIn(text, body["body"])
+            self.assertEqual(
+                body["body"],
+                "This release includes the Windows x64 client and a Linux x86_64 AppImage. "
+                "**Linux and macOS remain unsupported** during development. "
+                "No macOS package is included.\n\n"
+                f"[Source](https://github.com/eq-p99-tools/eq-client/tree/{SHA}) \u00b7 "
+                "[Build and provenance](https://github.com/eq-p99-tools/eq-client/actions/runs/42)",
+            )
             uploads = {c.args[1].split("?name=")[1]: c.args[3]["Content-Type"]
                        for c in connection.return_value.request.call_args_list}
             self.assertEqual(set(uploads), set(FILES))
