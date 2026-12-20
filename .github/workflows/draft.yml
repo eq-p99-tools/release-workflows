@@ -32,7 +32,7 @@ jobs:
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           pattern: ${{ needs.validate.outputs.pattern }}
-          path: ${{ inputs.app == 'ma' && 'inputs/windows-x64' || 'inputs' }}
+          path: ${{ inputs.app == 'ma' && 'inputs/ma-release' || 'inputs' }}
       - name: Verify the exact file set and prepare release checksums
         env:
           APP: ${{ inputs.app }}
