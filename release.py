@@ -240,7 +240,7 @@ def release(app, tag, sha):
     build = base + "/actions/runs/" + os.environ["GITHUB_RUN_ID"]
     title = {"launcher": "EQ Launcher " + tag, "ma": "Marginal Advantage " + tag, "proxy": tag[1:],
              "ninjalooter": "NinjaLooter " + tag}[app]
-    notes = f"[Source]({base}/tree/{sha}) Â· [Build and provenance]({build})"
+    notes = f"[Source]({base}/tree/{sha}) \u00b7 [Build and provenance]({build})"
     if app == "ma":
         notes = ("This release includes the Windows x64 client and a Linux x86_64 AppImage. "
                  "**Linux and macOS remain unsupported** during development. "
