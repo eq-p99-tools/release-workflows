@@ -58,8 +58,10 @@ class EntitlementTests(unittest.TestCase):
                 "CFBundleIdentifier": "org.example.fixture", "CFBundleExecutable": "Fixture",
                 "CFBundlePackageType": "APPL", "CFBundleVersion": "1",
             }))
-            subprocess.run(["clang", "-arch", "arm64", "-arch", "x86_64", "-x", "c", "-",
-                            "-o", str(binary)], input=b"int main(void) { return 0; }", check=True)
+            source = Path(d) / "main.c"
+            source.write_text("int main(void) { return 0; }\n")
+            subprocess.run(["clang", "-arch", "arm64", "-arch", "x86_64", str(source),
+                            "-o", str(binary)], check=True)
             for i, names in enumerate([[], PROXY, []]):
                 plist = Path(d) / f"{i}.plist"
                 expected = ent.requested(json.dumps(names))
