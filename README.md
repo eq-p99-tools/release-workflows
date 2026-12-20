@@ -26,8 +26,9 @@ separate maintainer decision. No workflow in this repository creates a tag.
    order. Keep intermediate artifacts outside the release pattern.
 4. On macOS use the [signing action](actions/sign-macos/action.yml) in a fresh
    job protected by the caller's `macos-signing` environment. Restrict the
-   environment to release tags and require independent review of the actual
-   revision before exposing any credentials. Prepare the volume and app before
+   environment to protected release tags. Review the source and workflow pins
+   before creating the tag. Signing starts automatically without a separate
+   deployment approval. Prepare the volume and app before
    the action and run product tests afterward. The action must be the only step
    receiving the three secrets. It requires a disposable GitHub-hosted Mac.
 5. Call `.github/workflows/draft.yml` with the same app key after all checks
