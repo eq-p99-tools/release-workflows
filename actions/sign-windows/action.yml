@@ -1,0 +1,42 @@
+name: Sign a Windows release executable
+description: Sign a single unsigned EXE with Azure Artifact Signing and verify its timestamp
+inputs:
+  path:
+    required: true
+    description: Absolute path to the downloaded unsigned EXE
+runs:
+  using: composite
+  steps:
+    - name: Require a release tag and validate the standalone file
+      id: preflight
+      shell: pwsh
+      env:
+        SIGN_PATH: ${{ inputs.path }}
+      run: |
+        & "$env:GITHUB_ACTION_PATH/check.ps1" -File $env:SIGN_PATH -Before
+    - name: Exchange this environment's GitHub identity for short-lived Azure access
+      uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+      with:
+        client-id: ${{ env.AZURE_CLIENT_ID }}
+        tenant-id: ${{ env.AZURE_TENANT_ID }}
+        subscription-id: ${{ env.AZURE_SUBSCRIPTION_ID }}
+    - name: Apply a timestamped SHA-256 Authenticode signature
+      uses: azure/artifact-signing-action@c7ab2a863ab5f9a846ddb8265964877ef296ee82 # v2.0.0
+      with:
+        endpoint: ${{ env.AZURE_SIGNING_ENDPOINT }}
+        signing-account-name: ${{ env.AZURE_SIGNING_ACCOUNT }}
+        certificate-profile-name: ${{ env.AZURE_SIGNING_PROFILE }}
+        files: ${{ steps.preflight.outputs.path }}
+        file-digest: SHA256
+        timestamp-rfc3161: http://timestamp.acs.microsoft.com
+        timestamp-digest: SHA256
+        exclude-environment-credential: 'true'
+        exclude-azure-cli-credential: 'false'
+        cache-dependencies: 'false'
+    - name: Verify Authenticode trust, timestamp and signed file
+      shell: pwsh
+      env:
+        SIGN_PATH: ${{ steps.preflight.outputs.path }}
+        BEFORE_SHA256: ${{ steps.preflight.outputs.sha256 }}
+      run: |
+        & "$env:GITHUB_ACTION_PATH/check.ps1" -File $env:SIGN_PATH -UnsignedHash $env:BEFORE_SHA256
