@@ -1,0 +1,47 @@
+name: Validate release tag
+on:
+  workflow_call:
+    inputs:
+      app:
+        type: string
+        required: true
+    outputs:
+      source:
+        value: ${{ jobs.validate.outputs.source }}
+      tag:
+        value: ${{ jobs.validate.outputs.tag }}
+      version:
+        value: ${{ jobs.validate.outputs.version }}
+      ci:
+        value: ${{ jobs.validate.outputs.ci }}
+      pattern:
+        value: ${{ jobs.validate.outputs.pattern }}
+permissions:
+  contents: read
+  actions: read
+jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    outputs:
+      source: ${{ steps.check.outputs.source }}
+      tag: ${{ steps.check.outputs.tag }}
+      version: ${{ steps.check.outputs.version }}
+      ci: ${{ steps.check.outputs.ci }}
+      pattern: ${{ steps.check.outputs.pattern }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: policy
+          persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          path: source
+          persist-credentials: false
+      - id: check
+        env:
+          APP: ${{ inputs.app }}
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I policy/release.py validate

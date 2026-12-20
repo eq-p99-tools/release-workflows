@@ -1,0 +1,68 @@
+# Desktop release workflows
+
+These workflows build a reviewable chain from a protected version tag to an
+unpublished GitHub release. A caller keeps its own builds and smoke tests.
+The shared code checks the tag, verifies package layouts, signs Mac disk
+images, attests downloads and checks the bytes on GitHub. Publication is a
+separate maintainer decision. No workflow in this repository creates a tag.
+
+| Caller | App key | Version rule | Required branch history |
+| --- | --- | --- | --- |
+| eq-launcher | launcher | vX.Y.Z or vX.Y.Z-rc.N | main, successful push CI |
+| eq-client | ma | vX.Y.Z | main, workspace version |
+| p99-login-proxy | proxy | v2.Y.Z with optional prerelease | rust, caller stamps version |
+
+## Adoption
+
+1. Protect the release tag pattern against unauthorized creation, changes and
+   deletion. Trigger the caller on tag pushes only. Pin every shared reference
+   to the same reviewed 40-character commit. Review dependency update PRs as a group.
+2. Call `.github/workflows/validate.yml` with the app key and read access to
+   contents and actions. Use the returned `source`, `tag` and `version` in build
+   jobs. The source must be reachable from the selected branch.
+3. Build on hosted runners with read permissions. Match the artifact directories
+   and filenames in [inventory](release.py). The MA job supplies its own verified
+   checksum file. For launcher and proxy, preserve the ZIP, AppImage and DMG
+   order. Keep intermediate artifacts outside the release pattern.
+4. On macOS use the [signing action](actions/sign-macos/action.yml) in a fresh
+   job protected by the caller's `macos-signing` environment. Restrict the
+   environment to release tags and require independent review of the actual
+   revision before exposing any credentials. Prepare the volume and app before
+   the action and run product tests afterward. The action must be the only step
+   receiving the three secrets. It requires a disposable GitHub-hosted Mac.
+5. Call `.github/workflows/draft.yml` with the same app key after all checks
+   and builds. Grant that call actions read, contents write, attestations write
+   and id-token write. Its jobs separate provenance issuance from the release
+   writer. The writer verifies every attestation before uploading a new draft.
+   It refuses existing releases. Inspect a partial draft after any failed upload.
+6. Review the draft and verify the downloads before publication. Preserve the
+   exact tested assets. Use a fresh tag if a source correction is needed.
+
+## Signing inputs
+
+Pass the prepared absolute volume directory, top-level app path, volume name,
+new absolute DMG output path and expected Apple Team ID as action inputs.
+Use the environment variables `APPLE_TEAM_ID` (for the expected-team-id input),
+`APPLE_API_KEY_ID` and `APPLE_API_ISSUER_ID`. Supply the step with secrets
+`MACOS_CERTIFICATE_P12_BASE64`, `MACOS_CERTIFICATE_PASSWORD` and
+`APPLE_API_KEY_P8_BASE64`. Never cache the signing folder or place credentials
+in the staging tree. The app must work under the hardened runtime without
+custom entitlements. The action checks Apple acceptance, staples the ticket
+and verifies Gatekeeper before exposing the final DMG.
+
+## Verification
+
+Use a current GitHub CLI. Set REPO to the caller's full name, TAG to the
+reviewed version tag, SOURCE to its commit, WORKFLOW_SHA to the shared pin
+and FILE to a downloaded file. Each Windows executable is also independently
+attested, including the EXE extracted from a ZIP.
+
+```bash
+gh attestation verify "$FILE" --repo "$REPO" \
+  --signer-workflow eq-p99-tools/release-workflows/.github/workflows/draft.yml \
+  --signer-digest "$WORKFLOW_SHA" --source-ref "refs/tags/$TAG" \
+  --source-digest "$SOURCE" --deny-self-hosted-runners
+```
+
+Run `python3 -B -m unittest -v` with Python 3.11 or newer to exercise each
+layout, unexpected files, invalid refs and checksum substitutions offline.

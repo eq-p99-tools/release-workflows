@@ -1,0 +1,33 @@
+name: Sign and notarize a macOS app and disk image
+description: Sign a prepared application in place and publish a stapled Developer ID disk image
+inputs:
+  volume-directory:
+    description: Absolute path to the prepared, disposable volume folder
+    required: true
+  app-path:
+    description: Absolute path to its single top-level .app
+    required: true
+  volume-name:
+    description: Display name for the mounted volume
+    required: true
+  output-dmg:
+    description: New absolute .dmg path outside the volume, with an existing parent
+    required: true
+  expected-team-id:
+    description: Expected ten-character Apple Developer Team ID
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Sign, notarize, staple and verify
+      shell: bash
+      env:
+        VOLUME_DIRECTORY: ${{ inputs.volume-directory }}
+        APP_PATH: ${{ inputs.app-path }}
+        VOLUME_NAME: ${{ inputs.volume-name }}
+        OUTPUT_DMG: ${{ inputs.output-dmg }}
+        APPLE_TEAM_ID: ${{ inputs.expected-team-id }}
+      run: |
+        set +x
+        unset BASH_ENV ENV CDPATH
+        exec /bin/bash --noprofile --norc "$GITHUB_ACTION_PATH/signing.sh"
