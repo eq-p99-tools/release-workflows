@@ -12,6 +12,13 @@ separate maintainer decision. No workflow in this repository creates a tag.
 | eq-client | ma | vX.Y.Z | main, workspace version |
 | p99-login-proxy | proxy | v2.Y.Z with optional prerelease | main, caller stamps version |
 
+## Windows Authenticode
+
+[Sign one Windows EXE](actions/sign-windows/) on a fresh Windows runner after tag
+and source validation. Pin the action to the same reviewed commit as the draft
+workflow. Package, checksum and attest the signed bytes. No signing is performed
+in ordinary pull request or branch checks.
+
 ## Adoption
 
 1. Protect the release tag pattern against unauthorized creation, changes and
