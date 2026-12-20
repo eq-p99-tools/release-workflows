@@ -13,6 +13,39 @@ separate maintainer decision. No workflow in this repository creates a tag.
 | p99-login-proxy | proxy | v2.Y.Z with optional prerelease | main, caller stamps version |
 | ninjalooter | ninjalooter | vX.Y.Z or vX.Y.Z-rc.N, major 2 or later | rust during the Python migration, then main |
 
+### Marginal Advantage
+
+Use `app: ma` for both reusable workflows. After the Windows signing and
+verification job and the **entire** Linux AppImage workflow (including all
+smoke tests) succeed, run a read-only collection job in the verified source
+checkout. Download that run's `windows-x64` and `linux-x64-appimage` artifacts
+into separate directories. Pass the jobs' `signed-sha256` and `digest` outputs
+to `contrib/release_metadata.py stage` with the validated tag, commit and
+`GITHUB_RUN_ID`. See the [client staging instructions](https://github.com/eq-p99-tools/eq-client/blob/main/contrib/release-metadata.md#staging-windows-and-linux-together).
+
+Upload the contents of the fresh output directory as a single `ma-release`
+artifact. For example, a `v0.2.0` draft requires exactly these seven files.
+
+1. `eq-client-v0.2.0-x86_64-pc-windows-msvc.exe`
+2. `eq-client-v0.2.0-x86_64-unknown-linux-gnu.AppImage`
+3. `LICENSE`
+4. `THIRD-PARTY-NOTICES.md`
+5. `SOURCE_COMMIT`
+6. `eq-client-release.json`
+7. `SHA256SUMS`
+
+The shared workflow checks the first six files against the ordered,
+LF-terminated checksum list. It reconstructs the exact schema 1 JSON emitted
+by the client (UTF-8, two-space indentation, final LF) from the tag, source,
+run ID and measured Windows and Linux downloads. For both targets the installed
+executable is the download itself. All seven files receive attestations and
+are verified again before draft creation. The Windows-only bootstrap release
+remains unchanged. A macOS package requires a coordinated inventory change.
+
+For an offline compatibility test, set `EQ_CLIENT_CHECKOUT` to the absolute
+path of a trusted client checkout and run `python3 -B -m unittest -v test_ma_release`.
+This invokes the real staging command on synthetic binaries without launching them.
+
 ### NinjaLooter
 
 Use `app: ninjalooter` for both reusable workflows. Push a protected tag only

@@ -74,29 +74,6 @@ class ReleaseTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "already"):
                 r.check_remote("v1.0.0", SHA)
 
-    def test_ma_draft_describes_only_the_windows_inventory(self):
-        tag = "v0.2.0"
-        env = environment("ma", tag)
-        env["GITHUB_RUN_ID"] = "42"
-        with tempfile.TemporaryDirectory() as tmp, contextlib.chdir(tmp), patch.dict(r.os.environ, env), \
-                patch.object(r, "check_remote"), patch.object(r, "verify_file") as verify, \
-                patch.object(r.subprocess, "check_output", side_effect=RuntimeError("stop before upload")) as post:
-            dest = Path("reviewed/files")
-            dest.mkdir(parents=True)
-            for name in r.inventory("ma", tag)["windows-x64"]:
-                (dest / name).write_bytes(b"fixture")
-            with self.assertRaisesRegex(RuntimeError, "stop before upload"):
-                r.release("ma", tag, SHA)
-            self.assertEqual(verify.call_count, 5)
-            body = json.loads(post.call_args.kwargs["input"])
-            self.assertTrue(body["draft"])
-            self.assertFalse(body["prerelease"])
-            self.assertEqual(body["name"], "Marginal Advantage v0.2.0")
-            self.assertIn("Windows x64", body["body"])
-            self.assertIn("macOS and Linux are unsupported", body["body"])
-            self.assertIn("/tree/" + SHA, body["body"])
-            self.assertIn("/actions/runs/42", body["body"])
-
     def test_ninja_draft_requires_provenance_before_post(self):
         tag = "v2.0.0-rc.1"
         env = environment("ninjalooter", tag)
@@ -127,7 +104,7 @@ class ReleaseTests(unittest.TestCase):
             self.assertEqual((body["tag_name"], body["target_commitish"]), (tag, SHA))
 
     def test_packages(self):
-        for app in r.PROJECTS:
+        for app in r.PROJECTS.keys() - {"ma"}:
             with self.subTest(app=app), tempfile.TemporaryDirectory() as temp:
                 d = Path(temp)
                 spec = r.inventory(app, "v2.0.0")
@@ -149,17 +126,13 @@ class ReleaseTests(unittest.TestCase):
                                     z.writestr("P99LoginProxy-2.0.0.exe", b"MZ")
                         elif f.endswith("AppImage"):
                             p.write_bytes(b"\x7fELF\x02\x01\x01\x00AI\x02")
-                        elif f == "SHA256SUMS":
-                            p.write_bytes("".join(f"{r.digest(root/x)}  {x}\n" for x in files[:-1]).encode())
-                        elif f == "SOURCE_COMMIT":
-                            p.write_bytes((SHA + "\n").encode())
                         else:
                             p.write_bytes(b"package")
                 def prepare(n):
                     r.prepare(app, "v2.0.0", SHA, d / "in", d / ("files" + n), d / ("bin" + n))
                 prepare("1")
                 sums = (d / "files1/SHA256SUMS").read_text().splitlines()
-                self.assertEqual(len(sums), 4 if app == "ma" else 3)
+                self.assertEqual(len(sums), 3)
                 if app == "proxy":
                     self.assertEqual([line[66:] for line in sums], ["P99LoginProxy-2.0.0.zip",
                         "P99LoginProxy-2.0.0-x86_64.AppImage", "P99LoginProxy-2.0.0-universal.dmg"])
@@ -176,10 +149,6 @@ class ReleaseTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "Unexpected"):
                     prepare("2")
                 (root / "unexpected").unlink()
-                if app == "ma":
-                    (root / files[0]).write_bytes(b"substitution")
-                    with self.assertRaisesRegex(ValueError, "Checksum"):
-                        prepare("3")
                 (root / files[0]).unlink()
                 with self.assertRaisesRegex(ValueError, "Unexpected"):
                     prepare("4")

@@ -14,11 +14,12 @@ import zipfile
 
 PROJECTS = {
     "launcher": ("eq-launcher", "main", "package-*"),
-    "ma": ("eq-client", "main", "windows-x64"),
+    "ma": ("eq-client", "main", "ma-release"),
     "proxy": ("p99-login-proxy", "main", "*-release"),
     "ninjalooter": ("ninjalooter", "rust", "*-release"),
 }
 DESKTOP_PREFIXES = {"proxy": "P99LoginProxy", "ninjalooter": "ninjalooter"}
+MA_PACKAGES = (("x86_64-pc-windows-msvc", "exe"), ("x86_64-unknown-linux-gnu", "AppImage"))
 N = r"(?:0|[1-9][0-9]*)"
 VERSION = rf"v{N}\.{N}\.{N}"
 
@@ -114,8 +115,10 @@ def inventory(app, tag):
         return {"windows-release": [stem + ".zip"],
                 "linux-release": [stem + "-x86_64.AppImage"],
                 "macos-release": [stem + "-universal.dmg"]}
-    return {"windows-x64": [f"eq-client-{tag}-x86_64-pc-windows-msvc.exe", "LICENSE",
-                            "THIRD-PARTY-NOTICES.md", "SOURCE_COMMIT", "SHA256SUMS"]}
+    check(app == "ma", "Unknown release inventory")
+    packages = [f"eq-client-{tag}-{target}.{ext}" for target, ext in MA_PACKAGES]
+    return {"ma-release": [*packages, "LICENSE", "THIRD-PARTY-NOTICES.md", "SOURCE_COMMIT",
+                           "eq-client-release.json", "SHA256SUMS"]}
 
 
 def windows_exe(app, tag):
@@ -133,6 +136,43 @@ def digest(p):
         return hashlib.file_digest(f, "sha256").hexdigest()
 
 
+def check_appimage(path):
+    with path.open("rb") as f:
+        header = f.read(11)
+        check(header.startswith(b"\x7fELF") and header[8:11] == b"AI\x02", "Invalid AppImage")
+
+
+def check_bytes(path, expected, message):
+    with path.open("rb") as f:
+        check(f.read(len(expected) + 1) == expected, message)
+
+
+def check_ma(dest, tag, sha, files):
+    run_id = os.environ["GITHUB_RUN_ID"]
+    check(re.fullmatch(r"[1-9][0-9]*", run_id), "Invalid release run ID")
+    check_bytes(dest / "SOURCE_COMMIT", (sha + "\n").encode(), "Wrong revision")
+    hashes = {name: digest(dest / name) for name in files if name != "SHA256SUMS"}
+    sums = "".join(f"{value}  {name}\n" for name, value in hashes.items()).encode()
+    check_bytes(dest / "SHA256SUMS", sums, "Checksum mismatch")
+    with (dest / files[0]).open("rb") as f:
+        check(f.read(2) == b"MZ", "Invalid Windows binary")
+    check_appimage(dest / files[1])
+
+    # Reconstruct the exact schema 1 record written by contrib/release_metadata.py.
+    # No fields, filenames or targets from the downloaded JSON drive verification.
+    assets = []
+    for (target, ext), name in zip(MA_PACKAGES, files[:2], strict=True):
+        measured = {"size": (dest / name).stat().st_size, "sha256": hashes[name]}
+        assets.append({
+            "target": target, "triples": [target], "format": ext.lower(), "name": name,
+            **measured, "executable": {"path": name, **measured},
+        })
+    doc = {"schema": 1, "product": "eq-client", "version": tag[1:], "tag": tag,
+           "commit": sha, "run_id": run_id, "assets": assets}
+    expected = (json.dumps(doc, indent=2) + "\n").encode()
+    check_bytes(dest / "eq-client-release.json", expected, "Client release metadata mismatch")
+
+
 def prepare(app, tag, sha, inputs, dest, binaries):
     spec = inventory(app, tag)
     check({p.name for p in inputs.iterdir()} == set(spec), "Wrong input artifacts")
@@ -144,13 +184,12 @@ def prepare(app, tag, sha, inputs, dest, binaries):
         exact(folder, names)
         for name in names:
             shutil.copyfile(folder / name, dest / name)
+    if app == "ma":
+        check_ma(dest, tag, sha, spec["ma-release"])
+        return
     files = [name for names in spec.values() for name in names if name != "SHA256SUMS"]
     source = (sha + "\n").encode()
     sums = "".join(f"{digest(dest / name)}  {name}\n" for name in files).encode()
-    if app == "ma":
-        check((dest / "SOURCE_COMMIT").read_bytes() == source, "Wrong revision")
-        check((dest / "SHA256SUMS").read_bytes() == sums, "Checksum mismatch")
-        return
     (dest / "SHA256SUMS").write_bytes(sums)
     if app == "launcher":
         (dest / "SOURCE_COMMIT").write_bytes(source)
@@ -165,9 +204,8 @@ def prepare(app, tag, sha, inputs, dest, binaries):
         data = archive.read(exe)
         check(data.startswith(b"MZ"), "Invalid Windows binary")
         (binaries / exe).write_bytes(data)
-    with (dest / files[1]).open("rb") as f:
-        header = f.read(11)
-        check(header.startswith(b"\x7fELF") and header[8:11] == b"AI\x02", "Invalid AppImage")
+    check_appimage(dest / files[1])
+
 
 def verify_file(p, sha):
     for delay in [5, 15, 30, 60, 0]:
@@ -193,6 +231,8 @@ def release(app, tag, sha):
         exact(binaries, [windows_exe(app, tag)])
         verify_file(next(binaries.iterdir()), sha)
     exact(dest, files)
+    if app == "ma":
+        check_ma(dest, tag, sha, files)
     for name in files:
         verify_file(dest / name, sha)
     check_remote(tag, sha)
@@ -200,10 +240,11 @@ def release(app, tag, sha):
     build = base + "/actions/runs/" + os.environ["GITHUB_RUN_ID"]
     title = {"launcher": "EQ Launcher " + tag, "ma": "Marginal Advantage " + tag, "proxy": tag[1:],
              "ninjalooter": "NinjaLooter " + tag}[app]
-    notes = f"[Source]({base}/tree/{sha}) · [Build and provenance]({build})"
+    notes = f"[Source]({base}/tree/{sha}) Â· [Build and provenance]({build})"
     if app == "ma":
-        notes = ("This release includes the Windows x64 client. "
-                 "**macOS and Linux are unsupported** while development continues.\n\n" + notes)
+        notes = ("This release includes the Windows x64 client and a Linux x86_64 AppImage. "
+                 "**Linux and macOS remain unsupported** during development. "
+                 "No macOS package is included.\n\n" + notes)
     if app == "launcher":
         ci = str(int(os.environ["CI_RUN"]))
         notes = Path("source/.github/DRAFT.md").read_text()
@@ -218,7 +259,8 @@ def release(app, tag, sha):
     check(created["draft"] and created["tag_name"] == tag, "Unexpected release")
     rid = str(int(created["id"]))
     types = {".zip": "application/zip", ".AppImage": "application/vnd.appimage",
-             ".dmg": "application/x-apple-diskimage", ".exe": "application/octet-stream"}
+             ".dmg": "application/x-apple-diskimage", ".exe": "application/octet-stream",
+             ".json": "application/json"}
     for name in files:
         p = dest / name
         mime = types.get(p.suffix, "text/plain")
