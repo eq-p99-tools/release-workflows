@@ -11,6 +11,28 @@ separate maintainer decision. No workflow in this repository creates a tag.
 | eq-launcher | launcher | vX.Y.Z or vX.Y.Z-rc.N | main, successful push CI |
 | eq-client | ma | vX.Y.Z | main, workspace version |
 | p99-login-proxy | proxy | v2.Y.Z with optional prerelease | main, caller stamps version |
+| ninjalooter | ninjalooter | vX.Y.Z or vX.Y.Z-rc.N, major 2 or later | rust during the Python migration, then main |
+
+### NinjaLooter
+
+Use `app: ninjalooter` for both reusable workflows. Push a protected tag only
+after the Python release and announcement triggers have been retired for Rust
+tags. While the default branch is `master` or `rust`, the tagged commit must
+be on `rust`. Once the default is `main`, it must be on `main`. The workspace
+version must match the tag without its leading v. The `ninjalooter` package in
+`src-tauri/Cargo.toml` must inherit that version.
+
+For example, `v2.0.0-rc.1` requires these three Actions artifacts.
+
+| Artifact | Only file |
+| --- | --- |
+| windows-release | `ninjalooter-2.0.0-rc.1.zip` containing only the signed `ninjalooter-2.0.0-rc.1.exe` at the root |
+| linux-release | `ninjalooter-2.0.0-rc.1-x86_64.AppImage` |
+| macos-release | `ninjalooter-2.0.0-rc.1-universal.dmg` |
+
+Keep intermediate artifact names outside `*-release`. The draft workflow
+generates SHA256SUMS and attests each download and the extracted executable.
+Run announcements only after a maintainer publishes the reviewed draft.
 
 ## Windows Authenticode
 
