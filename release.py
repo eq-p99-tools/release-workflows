@@ -16,7 +16,9 @@ PROJECTS = {
     "launcher": ("eq-launcher", "main", "package-*"),
     "ma": ("eq-client", "main", "windows-x64"),
     "proxy": ("p99-login-proxy", "main", "*-release"),
+    "ninjalooter": ("ninjalooter", "rust", "*-release"),
 }
+DESKTOP_PREFIXES = {"proxy": "P99LoginProxy", "ninjalooter": "ninjalooter"}
 N = r"(?:0|[1-9][0-9]*)"
 VERSION = rf"v{N}\.{N}\.{N}"
 
@@ -38,7 +40,8 @@ def run(*cmd):
 
 
 def api(path):
-    return json.loads(run("gh", "api", "repos/" + os.environ["GITHUB_REPOSITORY"] + "/" + path))
+    endpoint = "repos/" + os.environ["GITHUB_REPOSITORY"]
+    return json.loads(run("gh", "api", endpoint + ("/" + path if path else "")))
 
 
 def identity(env):
@@ -52,6 +55,7 @@ def identity(env):
     check(env["GITHUB_REF_PROTECTED"] == "true", "Protect version tags before releasing")
     check(re.fullmatch(r"[0-9a-f]{40}", sha), "Invalid source revision")
     patterns = {"launcher": VERSION + rf"(?:-rc\.{N})?", "ma": VERSION,
+                "ninjalooter": rf"v(?:[2-9]|[1-9][0-9]+)\.{N}\.{N}(?:-rc\.{N})?",
                 "proxy": rf"v2\.{N}\.{N}(?:-(?:[A-Za-z-]+|{N})(?:\.(?:[A-Za-z-]+|{N}))*)?"}
     check(re.fullmatch(patterns[app], tag), "Unsupported release version")
     return app, branch, tag, sha, pattern
@@ -64,6 +68,12 @@ def check_remote(tag, sha):
     check(not any(r["tag_name"] == tag for page in releases for r in page), "Release already exists")
 
 
+def ninja_branch(default):
+    # The Python tree on master must never qualify as the Rust release branch.
+    check(default in {"master", "rust", "main"}, "Unknown NinjaLooter branch policy")
+    return "main" if default == "main" else "rust"
+
+
 def validate():
     app, branch, tag, sha, pattern = identity(os.environ)
     event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_bytes())
@@ -71,6 +81,8 @@ def validate():
     git = ["git", "-C", "source"]
     check(run(*git, "rev-parse", "HEAD") == sha == run(*git, "rev-parse", "refs/tags/" + tag + "^{commit}"),
           "Checked out source differs from tag")
+    if app == "ninjalooter":
+        branch = ninja_branch(api("")["default_branch"])
     run(*git, "merge-base", "--is-ancestor", sha, "refs/remotes/origin/" + branch)
     if app != "proxy":
         manifest = tomllib.loads(Path("source/Cargo.toml").read_text())
@@ -78,6 +90,10 @@ def validate():
     if app == "ma":
         client = tomllib.loads(Path("source/apps/eq-client/Cargo.toml").read_text())
         check(client["package"]["version"]["workspace"] is True, "Client must use workspace version")
+    if app == "ninjalooter":
+        desktop = tomllib.loads(Path("source/src-tauri/Cargo.toml").read_text())["package"]
+        check(desktop["name"] == "ninjalooter" and desktop["version"] == {"workspace": True},
+              "NinjaLooter must use the workspace version")
     check_remote(tag, sha)
     ci = ""
     if app == "launcher":
@@ -93,12 +109,17 @@ def inventory(app, tag):
     if app == "launcher":
         return {f"package-{os_name}": [f"eq-launcher-{tag}-{suffix}"] for os_name, suffix in [
             ("Windows", "windows-x64.zip"), ("Linux", "linux-x64.AppImage"), ("macOS", "macos-universal.dmg")]}
-    if app == "proxy":
-        return {"windows-release": [f"P99LoginProxy-{version}.zip"],
-                "linux-release": [f"P99LoginProxy-{version}-x86_64.AppImage"],
-                "macos-release": [f"P99LoginProxy-{version}-universal.dmg"]}
+    if app in DESKTOP_PREFIXES:
+        stem = f"{DESKTOP_PREFIXES[app]}-{version}"
+        return {"windows-release": [stem + ".zip"],
+                "linux-release": [stem + "-x86_64.AppImage"],
+                "macos-release": [stem + "-universal.dmg"]}
     return {"windows-x64": [f"eq-client-{tag}-x86_64-pc-windows-msvc.exe", "LICENSE",
                             "THIRD-PARTY-NOTICES.md", "SOURCE_COMMIT", "SHA256SUMS"]}
+
+
+def windows_exe(app, tag):
+    return "eq-launcher.exe" if app == "launcher" else f"{DESKTOP_PREFIXES[app]}-{tag[1:]}.exe"
 
 
 def exact(root, names):
@@ -133,9 +154,9 @@ def prepare(app, tag, sha, inputs, dest, binaries):
     (dest / "SHA256SUMS").write_bytes(sums)
     if app == "launcher":
         (dest / "SOURCE_COMMIT").write_bytes(source)
-    exe = "eq-launcher.exe" if app == "launcher" else f"P99LoginProxy-{tag[1:]}.exe"
+    exe = windows_exe(app, tag)
     with zipfile.ZipFile(dest / files[0]) as archive:
-        expected = [exe] if app == "proxy" else [exe, "LICENSE", "README.md", "DEPENDENCIES.txt",
+        expected = [exe] if app in DESKTOP_PREFIXES else [exe, "LICENSE", "README.md", "DEPENDENCIES.txt",
                                                 "THIRD-PARTY-NOTICES.md", "SOURCE_COMMIT"]
         check(sorted(archive.namelist()) == sorted(expected), "Unexpected ZIP contents")
         if app == "launcher":
@@ -169,7 +190,7 @@ def release(app, tag, sha):
         files.append("SHA256SUMS")
         if app == "launcher":
             files.append("SOURCE_COMMIT")
-        exact(binaries, ["eq-launcher.exe" if app == "launcher" else f"P99LoginProxy-{tag[1:]}.exe"])
+        exact(binaries, [windows_exe(app, tag)])
         verify_file(next(binaries.iterdir()), sha)
     exact(dest, files)
     for name in files:
@@ -177,7 +198,8 @@ def release(app, tag, sha):
     check_remote(tag, sha)
     base = "https://github.com/" + repo
     build = base + "/actions/runs/" + os.environ["GITHUB_RUN_ID"]
-    title = {"launcher": "EQ Launcher " + tag, "ma": "MA Client " + tag, "proxy": tag[1:]}[app]
+    title = {"launcher": "EQ Launcher " + tag, "ma": "MA Client " + tag, "proxy": tag[1:],
+             "ninjalooter": "NinjaLooter " + tag}[app]
     notes = f"[Source]({base}/tree/{sha}) · [Build and provenance]({build})"
     if app == "launcher":
         ci = str(int(os.environ["CI_RUN"]))
@@ -186,7 +208,7 @@ def release(app, tag, sha):
             notes = notes.replace(k + "_HERE", v)
     prerelease = "-" in tag
     body = {"tag_name": tag, "name": title, "target_commitish": sha, "draft": True,
-            "prerelease": prerelease, "body": notes, "generate_release_notes": app == "proxy"}
+            "prerelease": prerelease, "body": notes, "generate_release_notes": app in DESKTOP_PREFIXES}
     created = json.loads(subprocess.check_output(
         ["gh", "api", "--method", "POST", "repos/" + repo + "/releases", "--input", "-"],
         input=json.dumps(body).encode(), timeout=90))
