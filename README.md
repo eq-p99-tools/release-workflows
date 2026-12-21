@@ -171,3 +171,42 @@ source and installed executable fields and checks the independent digest.
 The receipt stays private to the run. All eight public files require signed
 provenance before upload. Callers omitting the input retain the seven-file
 inventory and cannot include a DMG.
+
+
+## Rust CI for pull requests and development branches
+
+Use these composite actions in ordinary checks after checking out the
+caller with `persist-credentials: false`. Pin both steps to the same
+reviewed commit of this repository. The release workflows build cleanly
+and continue to keep signing credentials out of caches.
+
+```yaml
+- uses: eq-p99-tools/release-workflows/actions/rust-ci@FULL_COMMIT_SHA
+  with:
+    components: rustfmt,clippy
+- uses: eq-p99-tools/release-workflows/actions/tauri-checks@FULL_COMMIT_SHA
+```
+
+The first step selects stable Rust by default. Pass `toolchain: file` to
+honor `rust-toolchain.toml` or name an exact version. `components` and
+`targets` accept comma-separated lists. Use `shared-key` only for jobs
+that share compatible dependencies and compiler settings.
+
+The second step is for Tauri apps. It installs WebKit dependencies on
+Ubuntu and runs formatting, locked tests and Clippy. NinjaLooter sets
+`linux-audio-xdo: 'true'` to install ALSA and libxdo too. Each caller
+owns its matrix, frontend and platform checks. Non-Tauri apps only
+need `rust-ci`.
+
+### Cache ownership
+
+Pull requests restore dependencies without saving a cache. Successful
+pushes to `main` warm the launcher, MA Client and proxy caches. MA Client
+also runs its full suite manually, so a dispatch on `main` may save a
+cache. NinjaLooter uses `rust` during the rewrite. Update the writer
+branch when it moves to `main`. Tags skip the cache. Each repository
+retains its own caches under GitHub's size and inactivity limits.
+
+Keep workspace crates, installed Cargo binaries, release outputs and
+signing material out of the cache. Compare cold and warm builds on the
+same OS and toolchain before expanding the cache.
