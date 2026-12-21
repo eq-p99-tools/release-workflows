@@ -5,6 +5,10 @@ on:
       app:
         type: string
         required: true
+      ma-mac-record-sha256:
+        description: SHA-256 of the verified native MA receipt when shipping a universal DMG
+        type: string
+        default: ""
 permissions:
   contents: read
   actions: read
@@ -36,6 +40,7 @@ jobs:
       - name: Verify the exact file set and prepare release checksums
         env:
           APP: ${{ inputs.app }}
+          MA_MAC_RECORD_SHA256: ${{ inputs.ma-mac-record-sha256 }}
         run: python3 -I policy/release.py prepare
       - uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a # v3
         with:
@@ -79,6 +84,7 @@ jobs:
       - name: Verify provenance and upload the same bytes to a new draft
         env:
           APP: ${{ inputs.app }}
+          MA_MAC_RECORD_SHA256: ${{ inputs.ma-mac-record-sha256 }}
           SIGNER_SHA: ${{ job.workflow_sha }}
           CI_RUN: ${{ needs.validate.outputs.ci }}
           GH_TOKEN: ${{ github.token }}
