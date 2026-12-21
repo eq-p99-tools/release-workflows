@@ -116,9 +116,6 @@ class ReleaseTests(unittest.TestCase):
                         if f.endswith(".zip"):
                             with zipfile.ZipFile(p, "w") as z:
                                 if app == "launcher":
-                                    for member in ["LICENSE", "README.md", "THIRD-PARTY-NOTICES.md", "DEPENDENCIES.txt"]:
-                                        z.writestr(member, "notice")
-                                    z.writestr("SOURCE_COMMIT", SHA + "\n")
                                     z.writestr("eq-launcher.exe", b"MZ")
                                 elif app == "ninjalooter":
                                     z.writestr("ninjalooter-2.0.0.exe", b"MZ")
@@ -133,6 +130,19 @@ class ReleaseTests(unittest.TestCase):
                 prepare("1")
                 sums = (d / "files1/SHA256SUMS").read_text().splitlines()
                 self.assertEqual(len(sums), 3)
+                if app == "launcher":
+                    self.assertEqual((d / "files1/SOURCE_COMMIT").read_bytes(), (SHA + "\n").encode())
+                    self.assertEqual((d / "bin1/eq-launcher.exe").read_bytes(), b"MZ")
+                    package = d / "in/package-Windows/eq-launcher-v2.0.0-windows-x64.zip"
+                    self.assertEqual((d / "files1" / package.name).read_bytes(), package.read_bytes())
+                    with zipfile.ZipFile(package, "a") as archive:
+                        archive.writestr("SOURCE_COMMIT", SHA + "\n")
+                    with self.assertRaisesRegex(ValueError, "Unexpected ZIP"):
+                        prepare("extra")
+                    with zipfile.ZipFile(package, "w") as archive:
+                        archive.writestr("folder/eq-launcher.exe", b"MZ")
+                    with self.assertRaisesRegex(ValueError, "Unexpected ZIP"):
+                        prepare("nested")
                 if app == "proxy":
                     self.assertEqual([line[66:] for line in sums], ["P99LoginProxy-2.0.0.zip",
                         "P99LoginProxy-2.0.0-x86_64.AppImage", "P99LoginProxy-2.0.0-universal.dmg"])
