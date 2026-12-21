@@ -188,18 +188,13 @@ def prepare(app, tag, sha, inputs, dest, binaries):
         check_ma(dest, tag, sha, spec["ma-release"])
         return
     files = [name for names in spec.values() for name in names if name != "SHA256SUMS"]
-    source = (sha + "\n").encode()
     sums = "".join(f"{digest(dest / name)}  {name}\n" for name in files).encode()
     (dest / "SHA256SUMS").write_bytes(sums)
     if app == "launcher":
-        (dest / "SOURCE_COMMIT").write_bytes(source)
+        (dest / "SOURCE_COMMIT").write_bytes((sha + "\n").encode())
     exe = windows_exe(app, tag)
     with zipfile.ZipFile(dest / files[0]) as archive:
-        expected = [exe] if app in DESKTOP_PREFIXES else [exe, "LICENSE", "README.md", "DEPENDENCIES.txt",
-                                                "THIRD-PARTY-NOTICES.md", "SOURCE_COMMIT"]
-        check(sorted(archive.namelist()) == sorted(expected), "Unexpected ZIP contents")
-        if app == "launcher":
-            check(archive.read("SOURCE_COMMIT") == source, "Wrong ZIP source")
+        check(archive.namelist() == [exe], "Unexpected ZIP contents")
         check(archive.getinfo(exe).file_size <= 512 * 1024 * 1024, "Oversize executable")
         data = archive.read(exe)
         check(data.startswith(b"MZ"), "Invalid Windows binary")

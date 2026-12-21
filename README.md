@@ -13,6 +13,15 @@ separate maintainer decision. No workflow in this repository creates a tag.
 | p99-login-proxy | proxy | v2.Y.Z with optional prerelease | main, caller stamps version |
 | ninjalooter | ninjalooter | vX.Y.Z or vX.Y.Z-rc.N, major 2 or later | rust during the Python migration, then main |
 
+### EQ Launcher
+
+Use `app: launcher` for both reusable workflows. The Windows build must
+check the executable's `--version` output against the tag and source commit
+before signing. Package only the signed `eq-launcher.exe` at the root of
+`eq-launcher-vX.Y.Z-windows-x64.zip` in the `package-Windows` artifact.
+The draft workflow generates a separate `SOURCE_COMMIT` from the validated
+revision and attests it alongside the downloads and extracted executable.
+
 ### Marginal Advantage
 
 Use `app: ma` for both reusable workflows. After the Windows signing and
