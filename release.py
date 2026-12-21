@@ -117,6 +117,8 @@ def inventory(app, tag):
                 "macos-release": [stem + "-universal.dmg"]}
     check(app == "ma", "Unknown release inventory")
     packages = [f"eq-client-{tag}-{target}.{ext}" for target, ext in MA_PACKAGES]
+    if os.environ.get("MA_MAC_RECORD_SHA256"):
+        packages.append(f"eq-client-{tag}-universal-apple-darwin.dmg")
     return {"ma-release": [*packages, "LICENSE", "THIRD-PARTY-NOTICES.md", "SOURCE_COMMIT",
                            "eq-client-release.json", "SHA256SUMS"]}
 
@@ -147,6 +149,29 @@ def check_bytes(path, expected, message):
         check(f.read(len(expected) + 1) == expected, message)
 
 
+def mac_package(dest, name, file_hash, sha, pin):
+    # The native verifier measured the installed executable after ejecting
+    # the final image. Bind its canonical receipt to this exact DMG.
+    check(re.fullmatch("[0-9a-f]{64}", pin), "Invalid Mac receipt pin")
+    package = {"target": "universal-apple-darwin", "triples": ["aarch64-apple-darwin", "x86_64-apple-darwin"],
+               "format": "dmg", "name": name, "size": (dest / name).stat().st_size, "sha256": file_hash}
+    metadata = dest / "eq-client-release.json"
+    check(metadata.stat().st_size <= 16384, "Oversized client metadata")
+    try:
+        exe = json.loads(metadata.read_bytes())["assets"][2]["executable"]
+        size, digest_hex = exe["size"], exe["sha256"]
+    except (KeyError, IndexError, TypeError, ValueError) as exc:
+        raise ValueError("Invalid Mac executable metadata") from exc
+    check(type(size) is int and size > 0 and isinstance(digest_hex, str)
+          and re.fullmatch("[0-9a-f]{64}", digest_hex), "Invalid Mac executable")
+    executable = {"path": "Marginal Advantage.app/Contents/MacOS/eq-client",
+                  "size": size, "sha256": digest_hex}
+    receipt = {"commit": sha, "package": package, "executable": executable}
+    raw = (json.dumps(receipt, indent=2) + "\n").encode()
+    check(hashlib.sha256(raw).hexdigest() == pin, "Mac receipt mismatch")
+    return {**package, "executable": executable}
+
+
 def check_ma(dest, tag, sha, files):
     run_id = os.environ["GITHUB_RUN_ID"]
     check(re.fullmatch(r"[1-9][0-9]*", run_id), "Invalid release run ID")
@@ -167,6 +192,8 @@ def check_ma(dest, tag, sha, files):
             "target": target, "triples": [target], "format": ext.lower(), "name": name,
             **measured, "executable": {"path": name, **measured},
         })
+    if pin := os.environ.get("MA_MAC_RECORD_SHA256"):
+        assets.append(mac_package(dest, files[2], hashes[files[2]], sha, pin))
     doc = {"schema": 1, "product": "eq-client", "version": tag[1:], "tag": tag,
            "commit": sha, "run_id": run_id, "assets": assets}
     expected = (json.dumps(doc, indent=2) + "\n").encode()
@@ -236,7 +263,11 @@ def release(app, tag, sha):
     title = {"launcher": "EQ Launcher " + tag, "ma": "Marginal Advantage " + tag, "proxy": tag[1:],
              "ninjalooter": "NinjaLooter " + tag}[app]
     notes = f"[Source]({base}/tree/{sha}) \u00b7 [Build and provenance]({build})"
-    if app == "ma":
+    if app == "ma" and os.environ.get("MA_MAC_RECORD_SHA256"):
+        notes = ("This release includes the Windows x64 client, a Linux x86_64 AppImage and a "
+                 "universal macOS disk image for Apple Silicon and Intel. "
+                 "**Linux and macOS remain unsupported** during development.\n\n" + notes)
+    elif app == "ma":
         notes = ("This release includes the Windows x64 client and a Linux x86_64 AppImage. "
                  "**Linux and macOS remain unsupported** during development. "
                  "No macOS package is included.\n\n" + notes)

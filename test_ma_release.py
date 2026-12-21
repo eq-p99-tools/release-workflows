@@ -1,4 +1,4 @@
-"""Offline checks for the Windows and Linux Marginal Advantage inventory."""
+"""Offline checks for the Marginal Advantage inventories."""
 import contextlib
 import hashlib
 import io
@@ -18,6 +18,7 @@ TAG = "v0.2.0"
 SHA = "a" * 40
 EXE = "eq-client-v0.2.0-x86_64-pc-windows-msvc.exe"
 IMAGE = "eq-client-v0.2.0-x86_64-unknown-linux-gnu.AppImage"
+DMG = "eq-client-v0.2.0-universal-apple-darwin.dmg"
 META = "eq-client-release.json"
 FILES = [EXE, IMAGE, "LICENSE", "THIRD-PARTY-NOTICES.md", "SOURCE_COMMIT", META, "SHA256SUMS"]
 INPUT = Path("inputs/ma-release")
@@ -145,8 +146,57 @@ class MaTests(unittest.TestCase):
         checksums(INPUT, FILES[:-1])
         self.reject("metadata")
 
+    def with_mac(self):
+        fixture()
+        doc = json.loads((INPUT / META).read_bytes())
+        (INPUT / DMG).write_bytes(b"signed and stapled")
+        dmg = {"target": "universal-apple-darwin",
+               "triples": ["aarch64-apple-darwin", "x86_64-apple-darwin"],
+               "format": "dmg", "name": DMG, "size": (INPUT / DMG).stat().st_size,
+               "sha256": r.digest(INPUT / DMG)}
+        exe = {"path": "Marginal Advantage.app/Contents/MacOS/eq-client",
+               "size": 234, "sha256": "a" * 64}
+        receipt = {"commit": SHA, "package": dmg, "executable": exe}
+        pin = hashlib.sha256((json.dumps(receipt, indent=2) + "\n").encode()).hexdigest()
+        self.enterContext(patch.dict(os.environ, MA_MAC_RECORD_SHA256=pin))
+        doc["assets"].append({**dmg, "executable": exe})
+        files = [EXE, IMAGE, DMG, *FILES[2:]]
+        write_meta(doc)
+        checksums(INPUT, files[:-1])
+        return files
+
+    def test_universal_draft_requires_all_eight_attestations(self):
+        self.check_draft(self.with_mac())
+
+    def test_universal_package_and_inner_binary_are_bound_to_native_receipt(self):
+        files = self.with_mac()
+        with patch.dict(os.environ, MA_MAC_RECORD_SHA256="b" * 64):
+            self.reject("receipt")
+        with patch.dict(os.environ, MA_MAC_RECORD_SHA256=""):
+            self.reject("Unexpected")
+        initial = (INPUT / META).read_bytes()
+        for key, value in [("size", True), ("size", 235), ("sha256", "f" * 64),
+                           ("path", "elsewhere")]:
+            with self.subTest(field=key, value=value):
+                doc = json.loads(initial)
+                doc["assets"][2]["executable"][key] = value
+                write_meta(doc)
+                checksums(INPUT, files[:-1])
+                self.reject("executable|receipt|metadata")
+        (INPUT / DMG).write_bytes(b"replacement")
+        doc = json.loads(initial)
+        doc["assets"][2].update(size=11, sha256=r.digest(INPUT / DMG))
+        write_meta(doc)
+        checksums(INPUT, files[:-1])
+        self.reject("receipt")
+        (INPUT / DMG).unlink()
+        self.reject("missing")
+
     def test_draft_rechecks_run_and_attests_all_seven_before_post(self):
         fixture()
+        self.check_draft(FILES)
+
+    def check_draft(self, files):
         r.prepare("ma", TAG, SHA, INPUT.parent, DEST, Path("reviewed/binaries"))
         with patch.object(r, "check_remote"), patch.object(r, "verify_file") as verify, \
                 patch.object(r.subprocess, "check_output") as post, \
@@ -154,40 +204,47 @@ class MaTests(unittest.TestCase):
             with patch.dict(os.environ, GITHUB_RUN_ID="43"), self.assertRaisesRegex(ValueError, "metadata"):
                 r.release("ma", TAG, SHA)
             verify.assert_not_called()
-            verify.side_effect = [None] * 6 + [ValueError("unattested")]
+            verify.side_effect = [None] * (len(files) - 1) + [ValueError("unattested")]
             with self.assertRaisesRegex(ValueError, "unattested"):
                 r.release("ma", TAG, SHA)
             post.assert_not_called()
             verify.reset_mock(side_effect=True)
             item = {"id": 1, "draft": True, "tag_name": TAG, "prerelease": False, "html_url": "mock",
                     "assets": [{"name": f, "digest": "sha256:" + r.digest(DEST / f), "state": "uploaded"}
-                               for f in FILES]}
+                               for f in files]}
             post.return_value = json.dumps(item).encode()
             api.side_effect = [item, {"sha": SHA}]
             def response(name):
                 stream = io.BytesIO(json.dumps({"name": name}).encode())
                 stream.status = 201
                 return stream
-            connection.return_value.getresponse.side_effect = [response(f) for f in FILES]
+            connection.return_value.getresponse.side_effect = [response(f) for f in files]
             r.release("ma", TAG, SHA)
-            self.assertEqual([c.args for c in verify.call_args_list], [(DEST / f, SHA) for f in FILES])
+            self.assertEqual([c.args for c in verify.call_args_list], [(DEST / f, SHA) for f in files])
             body = json.loads(post.call_args.kwargs["input"])
             self.assertTrue(body["draft"])
             self.assertFalse(body["prerelease"])
             self.assertEqual(body["name"], "Marginal Advantage v0.2.0")
-            self.assertEqual(
-                body["body"],
-                "This release includes the Windows x64 client and a Linux x86_64 AppImage. "
-                "**Linux and macOS remain unsupported** during development. "
-                "No macOS package is included.\n\n"
-                f"[Source](https://github.com/eq-p99-tools/eq-client/tree/{SHA}) \u00b7 "
-                "[Build and provenance](https://github.com/eq-p99-tools/eq-client/actions/runs/42)",
-            )
+            if DMG in files:
+                self.assertIn("universal macOS", body["body"])
+                self.assertNotIn("No macOS", body["body"])
+                self.assertIn("remain unsupported", body["body"])
+            else:
+                self.assertEqual(
+                    body["body"],
+                    "This release includes the Windows x64 client and a Linux x86_64 AppImage. "
+                    "**Linux and macOS remain unsupported** during development. "
+                    "No macOS package is included.\n\n"
+                    f"[Source](https://github.com/eq-p99-tools/eq-client/tree/{SHA}) \u00b7 "
+                    "[Build and provenance](https://github.com/eq-p99-tools/eq-client/actions/runs/42)",
+                )
             uploads = {c.args[1].split("?name=")[1]: c.args[3]["Content-Type"]
                        for c in connection.return_value.request.call_args_list}
-            self.assertEqual(set(uploads), set(FILES))
+            self.assertEqual(set(uploads), set(files))
             self.assertEqual(uploads[META], "application/json")
             self.assertEqual(uploads[IMAGE], "application/vnd.appimage")
+            if DMG in files:
+                self.assertEqual(uploads[DMG], "application/x-apple-diskimage")
             self.assertEqual(uploads[EXE], "application/octet-stream")
 
     @unittest.skipUnless(os.environ.get("EQ_CLIENT_CHECKOUT"), "needs a trusted local eq-client checkout")

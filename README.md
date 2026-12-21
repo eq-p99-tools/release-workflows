@@ -33,7 +33,7 @@ to `contrib/release_metadata.py stage` with the validated tag, commit and
 `GITHUB_RUN_ID`. See the [client staging instructions](https://github.com/eq-p99-tools/eq-client/blob/main/contrib/release-metadata.md#staging-windows-and-linux-together).
 
 Upload the contents of the fresh output directory as a single `ma-release`
-artifact. For example, a `v0.2.0` draft requires exactly these seven files.
+artifact. For example, a two-platform `v0.2.0` draft requires exactly these seven files.
 
 1. `eq-client-v0.2.0-x86_64-pc-windows-msvc.exe`
 2. `eq-client-v0.2.0-x86_64-unknown-linux-gnu.AppImage`
@@ -49,7 +49,7 @@ by the client (UTF-8, two-space indentation, final LF) from the tag, source,
 run ID and measured Windows and Linux downloads. For both targets the installed
 executable is the download itself. All seven files receive attestations and
 are verified again before draft creation. The Windows-only bootstrap release
-remains unchanged. A macOS package requires a coordinated inventory change.
+remains unchanged. For a signed DMG see [universal releases](#universal-marginal-advantage-disk-image).
 
 For an offline compatibility test, set `EQ_CLIENT_CHECKOUT` to the absolute
 path of a trusted client checkout and run `python3 -B -m unittest -v test_ma_release`.
@@ -160,3 +160,14 @@ gh attestation verify "$FILE" --repo "$REPO" \
 
 Run `python3 -B -m unittest -v` with Python 3.11 or newer to exercise each
 layout, unexpected files, invalid refs and checksum substitutions offline.
+
+### Universal Marginal Advantage disk image
+
+For three-platform MA drafts the caller passes the SHA-256 of the exact
+post-install Mac receipt as `ma-mac-record-sha256`. Both jobs then require
+the universal DMG immediately after the AppImage in the checksum list.
+Each job reconstructs the receipt from the measured DMG, fixed bundle path,
+source and installed executable fields and checks the independent digest.
+The receipt stays private to the run. All eight public files require signed
+provenance before upload. Callers omitting the input retain the seven-file
+inventory and cannot include a DMG.
