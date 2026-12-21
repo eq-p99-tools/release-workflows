@@ -1,0 +1,80 @@
+name: Rust CI
+description: Install Rust and cache dependencies for checks in a checked-out Cargo workspace
+
+inputs:
+  toolchain:
+    description: Rust channel, exact version, or file to use the repository's rust-toolchain.toml
+    required: false
+    default: stable
+  components:
+    description: Comma-separated additional rustup components
+    required: false
+    default: ''
+  targets:
+    description: Comma-separated additional Rust target triples
+    required: false
+    default: ''
+  shared-key:
+    description: Optional shared dependency cache name in place of the job ID
+    required: false
+    default: ''
+
+runs:
+  using: composite
+  steps:
+    - name: Select the Rust toolchain before calculating cache keys
+      shell: bash
+      env:
+        TOOLCHAIN: ${{ inputs.toolchain }}
+        COMPONENTS: ${{ inputs.components }}
+        TARGETS: ${{ inputs.targets }}
+      run: |
+        set -euo pipefail
+        if [[ "$TOOLCHAIN" == file ]]; then
+          if [[ ! -f rust-toolchain.toml || -n "${RUSTUP_TOOLCHAIN:-}" ]]; then
+            echo 'File mode requires rust-toolchain.toml and no RUSTUP_TOOLCHAIN override' >&2
+            exit 1
+          fi
+          # Without a name rustup installs the active toolchain and its file-defined extras.
+          rustup toolchain install --no-self-update
+        else
+          if [[ ! "$TOOLCHAIN" =~ ^[a-zA-Z0-9][a-zA-Z0-9._-]*$ ]]; then
+            echo 'Invalid Rust toolchain name' >&2
+            exit 1
+          fi
+          rustup toolchain install "$TOOLCHAIN" --profile minimal --no-self-update
+          export RUSTUP_TOOLCHAIN="$TOOLCHAIN"
+          printf 'RUSTUP_TOOLCHAIN=%s\n' "$TOOLCHAIN" >> "$GITHUB_ENV"
+        fi
+        if [[ -n "$COMPONENTS" ]]; then
+          IFS=', ' read -r -a components <<< "$COMPONENTS"
+          rustup component add -- "${components[@]}"
+        fi
+        if [[ -n "$TARGETS" ]]; then
+          IFS=', ' read -r -a targets <<< "$TARGETS"
+          rustup target add -- "${targets[@]}"
+        fi
+        rustc -vV
+
+    - name: Restore Rust dependencies
+      if: >-
+        github.ref_type != 'tag' &&
+        (github.event_name == 'push' || github.event_name == 'pull_request' ||
+         github.event_name == 'workflow_dispatch')
+      uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      with:
+        shared-key: ${{ inputs.shared-key }}
+        cache-workspace-crates: 'false'
+        cache-bin: 'false'
+        cache-on-failure: 'false'
+        # MA's full Linux CI only runs on demand. Its dispatch may seed main.
+        # The cache action saves in a successful job post-step only.
+        save-if: >-
+          ${{ (github.event_name == 'push' &&
+               ((github.ref == 'refs/heads/main' &&
+                 (github.repository == 'eq-p99-tools/eq-client' ||
+                  github.repository == 'eq-p99-tools/eq-launcher' ||
+                  github.repository == 'eq-p99-tools/p99-login-proxy')) ||
+                (github.repository == 'eq-p99-tools/ninjalooter' && github.ref == 'refs/heads/rust'))) ||
+              (github.event_name == 'workflow_dispatch' && github.repository == 'eq-p99-tools/eq-client' &&
+               github.ref == 'refs/heads/main') }}

@@ -59,9 +59,15 @@ class MaTests(unittest.TestCase):
         temp = self.enterContext(tempfile.TemporaryDirectory())
         self.enterContext(contextlib.chdir(temp))
         env = dict(os.environ, GITHUB_REPOSITORY="eq-p99-tools/eq-client", GITHUB_RUN_ID="42",
-                   GH_TOKEN="mock", GITHUB_STEP_SUMMARY="summary")
+                   GH_TOKEN="mock", INCLUDE_MACOS="false", MA_MAC_RECORD_SHA256="", GITHUB_STEP_SUMMARY="summary")
         self.enterContext(patch.object(os, "environ", env))
         Path("reviewed").mkdir()
+
+    def test_receipt_must_agree_with_platform_selection(self):
+        for enabled, receipt in [("true", ""), ("false", "a" * 64)]:
+            with patch.dict(os.environ, INCLUDE_MACOS=enabled, MA_MAC_RECORD_SHA256=receipt):
+                with self.assertRaisesRegex(ValueError, "Mac receipt"):
+                    r.inventory("ma", TAG)
 
     def test_inventory(self):
         fixture()
@@ -158,7 +164,7 @@ class MaTests(unittest.TestCase):
                "size": 234, "sha256": "a" * 64}
         receipt = {"commit": SHA, "package": dmg, "executable": exe}
         pin = hashlib.sha256((json.dumps(receipt, indent=2) + "\n").encode()).hexdigest()
-        self.enterContext(patch.dict(os.environ, MA_MAC_RECORD_SHA256=pin))
+        self.enterContext(patch.dict(os.environ, INCLUDE_MACOS="true", MA_MAC_RECORD_SHA256=pin))
         doc["assets"].append({**dmg, "executable": exe})
         files = [EXE, IMAGE, DMG, *FILES[2:]]
         write_meta(doc)

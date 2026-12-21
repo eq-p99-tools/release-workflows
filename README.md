@@ -1,7 +1,8 @@
 # Desktop release workflows
 
 These workflows build a reviewable chain from a protected version tag to an
-unpublished GitHub release. A caller keeps its own builds and smoke tests.
+unpublished GitHub release. Launcher and MA Client own their native builds.
+Proxy and NinjaLooter share the Tauri release workflow.
 The shared code checks the tag, verifies package layouts, signs Mac disk
 images, attests downloads and checks the bytes on GitHub. Publication is a
 separate maintainer decision. No workflow in this repository creates a tag.
@@ -12,6 +13,32 @@ separate maintainer decision. No workflow in this repository creates a tag.
 | eq-client | ma | vX.Y.Z | main, workspace version |
 | p99-login-proxy | proxy | v2.Y.Z with optional prerelease | main, caller stamps version |
 | ninjalooter | ninjalooter | vX.Y.Z or vX.Y.Z-rc.N, major 2 or later | rust during the Python migration, then main |
+
+## Platform selection
+
+Windows and Linux are required. Each app passes the boolean
+`include-macos: ${{ vars.ENABLE_MACOS == 'true' }}` to its release workflow.
+Set the **repository** Actions variable `ENABLE_MACOS` to `true` to restore
+that app's macOS checks, packaging, signing and notarization. Leave it unset
+to omit the Mac jobs. This repository uses its own variable for native tests.
+Both attestation and draft creation reject unexpected or missing packages.
+A failed or cancelled Mac build never becomes a two-platform release.
+
+### Tauri apps
+
+Proxy and NinjaLooter pin [tauri-release.yml](.github/workflows/tauri-release.yml)
+from a tag-only caller. Pass `app` (`proxy` or `ninjalooter`) and
+`include-macos`. Grant contents write, actions read, attestations write
+and id-token write to that call. Each job narrows its own permissions.
+The caller's protected environments hold its signing credentials.
+The signing jobs check out only this repository at the workflow revision.
+No caller source, cache, or app build runs on a signing runner.
+
+The shared workflow uses npm and the pinned Rust toolchain file for Proxy,
+and pnpm with stable Rust for NinjaLooter. The proxy keeps WebView2 validation
+and version stamping. NinjaLooter uses the checked-in workspace version and
+the cumulative changelog from the tag. The caller owns the tag filter,
+version, app tests, packaging scripts and platform setting.
 
 ### EQ Launcher
 
@@ -57,14 +84,15 @@ This invokes the real staging command on synthetic binaries without launching th
 
 ### NinjaLooter
 
-Use `app: ninjalooter` for both reusable workflows. Push a protected tag only
+Use `app: ninjalooter` with the Tauri release workflow. Push a protected tag only
 after the Python release and announcement triggers have been retired for Rust
 tags. While the default branch is `master` or `rust`, the tagged commit must
 be on `rust`. Once the default is `main`, it must be on `main`. The workspace
 version must match the tag without its leading v. The `ninjalooter` package in
 `src-tauri/Cargo.toml` must inherit that version.
 
-For example, `v2.0.0-rc.1` requires these three Actions artifacts.
+With macOS enabled, `v2.0.0-rc.1` requires all three artifacts below.
+Otherwise omit the macos-release artifact.
 
 | Artifact | Only file |
 | --- | --- |
@@ -83,7 +111,7 @@ and source validation. Pin the action to the same reviewed commit as the draft
 workflow. Package, checksum and attest the signed bytes. No signing is performed
 in ordinary pull request or branch checks.
 
-## Adoption
+## Adoption for native builds
 
 1. Protect the release tag pattern against unauthorized creation, changes and
    deletion. Trigger the caller on tag pushes only. Pin every shared reference
@@ -103,7 +131,7 @@ in ordinary pull request or branch checks.
    the action and run product tests afterward. The action must be the only step
    receiving the three secrets. It requires a disposable GitHub-hosted Mac.
 5. Call `.github/workflows/draft.yml` with the same app key after all checks
-   and builds. Grant that call actions read, contents write, attestations write
+   and builds, passing the required `include-macos` flag. Grant that call actions read, contents write, attestations write
    and id-token write. Its jobs separate provenance issuance from the release
    writer. The writer verifies every attestation before uploading a new draft.
    It refuses existing releases. Inspect a partial draft after any failed upload.
@@ -171,3 +199,44 @@ source and installed executable fields and checks the independent digest.
 The receipt stays private to the run. All eight public files require signed
 provenance before upload. Callers omitting the input retain the seven-file
 inventory and cannot include a DMG.
+
+
+## Rust CI for pull requests and development branches
+
+Use these composite actions in ordinary checks after checking out the
+caller with `persist-credentials: false`. Pin both steps to the same
+reviewed commit of this repository. The release workflows build cleanly
+and continue to keep signing credentials out of caches.
+
+```yaml
+- uses: eq-p99-tools/release-workflows/actions/rust-ci@FULL_COMMIT_SHA
+  with:
+    components: rustfmt,clippy
+- uses: eq-p99-tools/release-workflows/actions/tauri-checks@FULL_COMMIT_SHA
+```
+
+The first step selects stable Rust by default. Pass `toolchain: file` to
+honor `rust-toolchain.toml` or name an exact version. `components` and
+`targets` accept comma-separated lists. Use `shared-key` only for jobs
+that share compatible dependencies and compiler settings.
+
+The second step is for Tauri apps. It installs WebKit dependencies on
+Ubuntu and runs formatting, locked tests and Clippy. NinjaLooter sets
+`linux-audio-xdo: 'true'` to install ALSA and libxdo too. Each caller
+owns its matrix and platform checks. Use `tauri-frontend` with
+`manager: npm` or `manager: pnpm` and `check: 'true'` for frontend CI.
+For packaging, `dependencies-only: 'true'` on `tauri-checks` installs
+the same libraries without running the workspace checks again.
+
+### Cache ownership
+
+Pull requests restore dependencies without saving a cache. Successful
+pushes to `main` warm the launcher, MA Client and proxy caches. MA Client
+also runs its full suite manually, so a dispatch on `main` may save a
+cache. NinjaLooter uses `rust` during the rewrite. Update the writer
+branch when it moves to `main`. Tags skip the cache. Each repository
+retains its own caches under GitHub's size and inactivity limits.
+
+Keep workspace crates, installed Cargo binaries, release outputs and
+signing material out of the cache. Compare cold and warm builds on the
+same OS and toolchain before expanding the cache.

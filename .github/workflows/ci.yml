@@ -1,5 +1,8 @@
 name: Test release policy
-on: [push, pull_request]
+on:
+  push:
+    branches: [main]
+  pull_request:
 permissions:
   contents: read
 jobs:
@@ -27,9 +30,37 @@ jobs:
       - run: python3 -B -m unittest -v
       - run: bash -n actions/sign-macos/signing.sh
   macos-entitlements:
+    if: vars.ENABLE_MACOS == 'true'
     runs-on: macos-15
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
       - run: python3 -B -m unittest -v test_entitlements
+  rust-ci-smoke:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Create a disposable workspace
+        run: |
+          cargo init --lib --vcs none --name ci_probe .
+          cargo generate-lockfile --offline
+      - uses: ./actions/rust-ci
+        with:
+          components: rustfmt,clippy
+      - name: Verify the selected toolchain and components
+        run: |
+          test "$RUSTUP_TOOLCHAIN" = stable
+          cargo fmt --check
+          cargo test --locked --offline
+          cargo clippy --locked --offline -- -D warnings
+      - name: Create a frontend with no external dependencies
+        run: |
+          echo '{"name":"fixture","version":"1.0.0","scripts":{"test":"node --version","build":"node --version"}}' > package.json
+          npm install --package-lock-only --offline --ignore-scripts
+      - uses: ./actions/tauri-frontend
+        with:
+          manager: npm
+          check: 'true'

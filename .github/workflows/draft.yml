@@ -5,6 +5,10 @@ on:
       app:
         type: string
         required: true
+      include-macos:
+        description: Require the signed universal DMG in addition to Windows and Linux
+        type: boolean
+        required: true
       ma-mac-record-sha256:
         description: SHA-256 of the verified native MA receipt when shipping a universal DMG
         type: string
@@ -40,6 +44,7 @@ jobs:
       - name: Verify the exact file set and prepare release checksums
         env:
           APP: ${{ inputs.app }}
+          INCLUDE_MACOS: ${{ inputs.include-macos }}
           MA_MAC_RECORD_SHA256: ${{ inputs.ma-mac-record-sha256 }}
         run: python3 -I policy/release.py prepare
       - uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a # v3
@@ -71,10 +76,10 @@ jobs:
           path: policy
           persist-credentials: false
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        if: inputs.app == 'launcher'
+        if: inputs.app == 'launcher' || inputs.app == 'ninjalooter'
         with:
           ref: ${{ github.sha }}
-          sparse-checkout: .github
+          sparse-checkout: ${{ inputs.app == 'launcher' && '.github' || 'docs/releases' }}
           path: source
           persist-credentials: false
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
@@ -84,6 +89,7 @@ jobs:
       - name: Verify provenance and upload the same bytes to a new draft
         env:
           APP: ${{ inputs.app }}
+          INCLUDE_MACOS: ${{ inputs.include-macos }}
           MA_MAC_RECORD_SHA256: ${{ inputs.ma-mac-record-sha256 }}
           SIGNER_SHA: ${{ job.workflow_sha }}
           CI_RUN: ${{ needs.validate.outputs.ci }}

@@ -107,17 +107,24 @@ def validate():
 
 def inventory(app, tag):
     version = tag[1:]
+    flag = os.environ.get("INCLUDE_MACOS")
+    check(flag in ("true", "false"), "Missing or invalid macOS selection")
+    mac = flag == "true"
+    check(bool(os.environ.get("MA_MAC_RECORD_SHA256")) == (app == "ma" and mac),
+          "Unexpected or missing MA Mac receipt")
     if app == "launcher":
         return {f"package-{os_name}": [f"eq-launcher-{tag}-{suffix}"] for os_name, suffix in [
-            ("Windows", "windows-x64.zip"), ("Linux", "linux-x64.AppImage"), ("macOS", "macos-universal.dmg")]}
+            ("Windows", "windows-x64.zip"), ("Linux", "linux-x64.AppImage"), ("macOS", "macos-universal.dmg")]
+            if mac or os_name != "macOS"}
     if app in DESKTOP_PREFIXES:
         stem = f"{DESKTOP_PREFIXES[app]}-{version}"
-        return {"windows-release": [stem + ".zip"],
-                "linux-release": [stem + "-x86_64.AppImage"],
-                "macos-release": [stem + "-universal.dmg"]}
+        packages = {"windows-release": [stem + ".zip"], "linux-release": [stem + "-x86_64.AppImage"]}
+        if mac:
+            packages["macos-release"] = [stem + "-universal.dmg"]
+        return packages
     check(app == "ma", "Unknown release inventory")
     packages = [f"eq-client-{tag}-{target}.{ext}" for target, ext in MA_PACKAGES]
-    if os.environ.get("MA_MAC_RECORD_SHA256"):
+    if mac:
         packages.append(f"eq-client-{tag}-universal-apple-darwin.dmg")
     return {"ma-release": [*packages, "LICENSE", "THIRD-PARTY-NOTICES.md", "SOURCE_COMMIT",
                            "eq-client-release.json", "SHA256SUMS"]}
@@ -261,7 +268,7 @@ def release(app, tag, sha):
     base = "https://github.com/" + repo
     build = base + "/actions/runs/" + os.environ["GITHUB_RUN_ID"]
     title = {"launcher": "EQ Launcher " + tag, "ma": "Marginal Advantage " + tag, "proxy": tag[1:],
-             "ninjalooter": "NinjaLooter " + tag}[app]
+             "ninjalooter": tag[1:]}[app]
     notes = f"[Source]({base}/tree/{sha}) \u00b7 [Build and provenance]({build})"
     if app == "ma" and os.environ.get("MA_MAC_RECORD_SHA256"):
         notes = ("This release includes the Windows x64 client, a Linux x86_64 AppImage and a "
@@ -276,9 +283,15 @@ def release(app, tag, sha):
         notes = Path("source/.github/DRAFT.md").read_text()
         for k, v in {"TAG": tag, "COMMIT": sha, "BUILD": os.environ["GITHUB_RUN_ID"], "TEST": ci}.items():
             notes = notes.replace(k + "_HERE", v)
+    if app == "ninjalooter":
+        changelog = Path("source/docs/releases") / (tag[1:].split("-")[0] + ".md")
+        check(changelog.is_file() and not changelog.is_symlink(), "Missing NinjaLooter release notes")
+        text = changelog.read_text(encoding="utf-8").strip()
+        check({"## Features", "## Bugfixes / Minor Changes"} <= set(text.splitlines()), "Incomplete changelog")
+        notes = text + "\n\n" + notes
     prerelease = "-" in tag
     body = {"tag_name": tag, "name": title, "target_commitish": sha, "draft": True,
-            "prerelease": prerelease, "body": notes, "generate_release_notes": app in DESKTOP_PREFIXES}
+            "prerelease": prerelease, "body": notes, "generate_release_notes": app == "proxy"}
     created = json.loads(subprocess.check_output(
         ["gh", "api", "--method", "POST", "repos/" + repo + "/releases", "--input", "-"],
         input=json.dumps(body).encode(), timeout=90))
@@ -305,6 +318,8 @@ def release(app, tag, sha):
             conn.close()
     item = api("releases/" + rid)
     check(item["draft"] and item["tag_name"] == tag and item["prerelease"] == prerelease, "Draft metadata mismatch")
+    if app == "ninjalooter":
+        check(item["name"] == title and item["body"] == notes, "NinjaLooter changelog mismatch")
     check(api("commits/" + tag)["sha"] == sha, "Published source reference changed")
     check(sorted(a["name"] for a in item["assets"]) == sorted(files), "Unexpected hosted files")
     for a in item["assets"]:

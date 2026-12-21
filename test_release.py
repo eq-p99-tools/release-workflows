@@ -77,6 +77,7 @@ class ReleaseTests(unittest.TestCase):
     def test_ninja_draft_requires_provenance_before_post(self):
         tag = "v2.0.0-rc.1"
         env = environment("ninjalooter", tag)
+        env["INCLUDE_MACOS"] = "true"
         env["GITHUB_RUN_ID"] = "42"
         stem = "ninjalooter-2.0.0-rc.1"
         files = [stem + ext for ext in (".zip", "-x86_64.AppImage", "-universal.dmg")] + ["SHA256SUMS"]
@@ -93,6 +94,16 @@ class ReleaseTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "unattested"):
                 r.release("ninjalooter", tag, SHA)
             post.assert_not_called()
+            verify.side_effect = None
+            notes = Path("source/docs/releases/2.0.0.md")
+            notes.parent.mkdir(parents=True)
+            with self.assertRaisesRegex(ValueError, "Missing NinjaLooter"):
+                r.release("ninjalooter", tag, SHA)
+            notes.write_text("## Features")
+            with self.assertRaisesRegex(ValueError, "Incomplete changelog"):
+                r.release("ninjalooter", tag, SHA)
+            post.assert_not_called()
+            notes.write_text("## Features\n\n## Bugfixes / Minor Changes\n")
             verify.reset_mock(side_effect=True)
             with self.assertRaisesRegex(RuntimeError, "stop before upload"):
                 r.release("ninjalooter", tag, SHA)
@@ -101,8 +112,20 @@ class ReleaseTests(unittest.TestCase):
             self.assertIn("repos/eq-p99-tools/ninjalooter/releases", post.call_args.args[0])
             body = json.loads(post.call_args.kwargs["input"])
             self.assertTrue(body["draft"] and body["prerelease"])
+            self.assertEqual(body["name"], "2.0.0-rc.1")
+            self.assertFalse(body["generate_release_notes"])
+            base = "https://github.com/eq-p99-tools/ninjalooter"
+            self.assertEqual(body["body"], notes.read_text().strip() + "\n\n"
+                             f"[Source]({base}/tree/{SHA}) \u00b7 [Build and provenance]({base}/actions/runs/42)")
             self.assertEqual((body["tag_name"], body["target_commitish"]), (tag, SHA))
 
+    def test_explicit_platforms(self):
+        for value in ("", "0", "no"):
+            with patch.dict(r.os.environ, INCLUDE_MACOS=value):
+                with self.assertRaisesRegex(ValueError, "macOS selection"):
+                    r.inventory("proxy", "v2.0.0")
+
+    @patch.dict(r.os.environ, INCLUDE_MACOS="true")
     def test_packages(self):
         for app in r.PROJECTS.keys() - {"ma"}:
             with self.subTest(app=app), tempfile.TemporaryDirectory() as temp:
@@ -130,6 +153,17 @@ class ReleaseTests(unittest.TestCase):
                 prepare("1")
                 sums = (d / "files1/SHA256SUMS").read_text().splitlines()
                 self.assertEqual(len(sums), 3)
+                mac_folder, = [d / "in" / k for k, names in spec.items() if names[0].endswith(".dmg")]
+                with patch.dict(r.os.environ, INCLUDE_MACOS="false"):
+                    with self.assertRaisesRegex(ValueError, "Wrong input artifacts"):
+                        prepare("extra")
+                    mac_folder.rename(d / "mac")
+                    prepare("pair")
+                    self.assertEqual((d / "filespair/SHA256SUMS").read_text().splitlines(), sums[:2])
+                    self.assertFalse(list((d / "filespair").glob("*.dmg")))
+                with self.assertRaisesRegex(ValueError, "Wrong input artifacts"):
+                    prepare("missing")
+                (d / "mac").rename(mac_folder)
                 if app == "launcher":
                     self.assertEqual((d / "files1/SOURCE_COMMIT").read_bytes(), (SHA + "\n").encode())
                     self.assertEqual((d / "bin1/eq-launcher.exe").read_bytes(), b"MZ")

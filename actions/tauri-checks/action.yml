@@ -1,0 +1,38 @@
+name: Tauri workspace checks
+description: Install native Linux dependencies and check a Tauri workspace with its committed lock file
+inputs:
+  dependencies-only:
+    description: Only install native libraries in a packaging job
+    default: 'false'
+  linux-audio-xdo:
+    description: Include ALSA and libxdo development headers on Linux
+    required: false
+    default: 'false'
+runs:
+  using: composite
+  steps:
+    - name: Install Linux WebKit dependencies
+      if: runner.os == 'Linux'
+      shell: bash
+      env:
+        AUDIO_XDO: ${{ inputs.linux-audio-xdo }}
+      run: |
+        set -euo pipefail
+        packages=(libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf)
+        if [[ "$AUDIO_XDO" == true ]]; then
+          packages+=(libasound2-dev libxdo-dev)
+        fi
+        sudo apt-get update
+        sudo apt-get install -y "${packages[@]}"
+    - name: Formatting
+      if: inputs.dependencies-only != 'true'
+      shell: bash
+      run: cargo fmt --all -- --check
+    - name: Tests
+      if: inputs.dependencies-only != 'true'
+      shell: bash
+      run: cargo test --workspace --locked
+    - name: Clippy
+      if: inputs.dependencies-only != 'true'
+      shell: bash
+      run: cargo clippy --workspace --locked --all-targets -- -D warnings

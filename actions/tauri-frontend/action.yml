@@ -1,0 +1,44 @@
+name: Tauri frontend
+description: Set up Node and install locked frontend dependencies for CI or release builds
+inputs:
+  manager:
+    description: npm or pnpm
+    required: true
+  check:
+    description: Run the frontend tests and production build
+    default: 'false'
+  stamp:
+    description: Stamp the proxy version before installing packages
+    default: 'false'
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      with:
+        node-version: "22"
+        package-manager-cache: false
+        cache: ${{ github.repository == 'eq-p99-tools/p99-login-proxy' && inputs.manager == 'npm' && github.event_name == 'push' && github.ref == 'refs/heads/main' && 'npm' || '' }}
+        cache-dependency-path: package-lock.json
+    - name: Stamp release version
+      if: inputs.stamp == 'true'
+      shell: bash
+      run: node scripts/stamp-release-version.mjs
+    - name: Install and check frontend
+      shell: bash
+      env:
+        MANAGER: ${{ inputs.manager }}
+        CHECK: ${{ inputs.check }}
+      run: |
+        set -euo pipefail
+        case "$MANAGER" in
+          npm) npm ci ;;
+          pnpm)
+            npm install --global pnpm@11.25.0
+            pnpm install --frozen-lockfile --ignore-scripts
+            ;;
+          *) echo 'Expected npm or pnpm' >&2; exit 1 ;;
+        esac
+        if [[ "$CHECK" == true ]]; then
+          "$MANAGER" test
+          "$MANAGER" run build
+        fi
