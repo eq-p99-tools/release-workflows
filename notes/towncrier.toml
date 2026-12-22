@@ -1,0 +1,20 @@
+[tool.towncrier]
+directory = "fragments"
+filename = "CHANGELOG.md"
+template = "template.md"
+title_format = false
+wrap = false
+all_bullets = false
+ignore = []
+
+[tool.towncrier.fragment.feature]
+name = "Features"
+showcontent = true
+
+[tool.towncrier.fragment.fix]
+name = "Bugfixes"
+showcontent = true
+
+[tool.towncrier.fragment.change]
+name = "Other changes"
+showcontent = true

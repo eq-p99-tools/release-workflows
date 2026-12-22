@@ -47,14 +47,6 @@ jobs:
         with:
           toolchain: ${{ inputs.app == 'proxy' && 'file' || 'stable' }}
           components: rustfmt, clippy
-      - name: Check the cumulative changelog
-        if: inputs.app == 'ninjalooter'
-        env:
-          VERSION: ${{ needs.validate-tag.outputs.version }}
-        run: |
-          notes="docs/releases/${VERSION%%-*}.md"
-          grep -Fxq '## Features' "$notes"
-          grep -Fxq '## Bugfixes / Minor Changes' "$notes"
       - uses: ./.release-policy/actions/tauri-frontend
         with:
           manager: ${{ inputs.app == 'ninjalooter' && 'pnpm' || 'npm' }}

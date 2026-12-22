@@ -95,15 +95,16 @@ class ReleaseTests(unittest.TestCase):
                 r.release("ninjalooter", tag, SHA)
             post.assert_not_called()
             verify.side_effect = None
-            notes = Path("source/docs/releases/2.0.0.md")
-            notes.parent.mkdir(parents=True)
-            with self.assertRaisesRegex(ValueError, "Missing NinjaLooter"):
+            notes = Path("notes/release-notes.json")
+            notes.parent.mkdir()
+            with self.assertRaisesRegex(ValueError, "Missing or oversized"):
                 r.release("ninjalooter", tag, SHA)
-            notes.write_text("## Features")
-            with self.assertRaisesRegex(ValueError, "Incomplete changelog"):
+            notes.write_text(json.dumps(dict(app="ninjalooter", source=SHA, tag=tag,
+                                             previous="", text="## Features\n\n- Test.")))
+            with self.assertRaisesRegex(ValueError, "Wrong notes digest"):
                 r.release("ninjalooter", tag, SHA)
             post.assert_not_called()
-            notes.write_text("## Features\n\n## Bugfixes / Minor Changes\n")
+            r.os.environ["NOTES_SHA256"] = r.digest(notes)
             verify.reset_mock(side_effect=True)
             with self.assertRaisesRegex(RuntimeError, "stop before upload"):
                 r.release("ninjalooter", tag, SHA)
@@ -115,9 +116,45 @@ class ReleaseTests(unittest.TestCase):
             self.assertEqual(body["name"], "2.0.0-rc.1")
             self.assertFalse(body["generate_release_notes"])
             base = "https://github.com/eq-p99-tools/ninjalooter"
-            self.assertEqual(body["body"], notes.read_text().strip() + "\n\n"
+            self.assertEqual(body["body"], "## Features\n\n- Test.\n\n"
                              f"[Source]({base}/tree/{SHA}) \u00b7 [Build and provenance]({base}/actions/runs/42)")
             self.assertEqual((body["tag_name"], body["target_commitish"]), (tag, SHA))
+
+    def test_launcher_and_proxy_use_exact_preview_and_links(self):
+        tag = "v2.1.0-rc.6"
+        for app in ("launcher", "proxy"):
+            env = dict(environment(app, tag), INCLUDE_MACOS="false", GITHUB_RUN_ID="44", CI_RUN="43")
+            with self.subTest(app=app), tempfile.TemporaryDirectory() as tmp, contextlib.chdir(tmp), \
+                    patch.dict(r.os.environ, env), patch.object(r, "check_remote"), \
+                    patch.object(r, "verify_file"), patch.object(r.subprocess, "check_output",
+                    side_effect=RuntimeError("stop before upload")) as post:
+                dest = Path("reviewed/files")
+                dest.mkdir(parents=True)
+                binaries = Path("reviewed/binaries")
+                binaries.mkdir()
+                (binaries / r.windows_exe(app, tag)).write_bytes(b"MZ")
+                for files in r.inventory(app, tag).values():
+                    for name in files:
+                        (dest / name).write_bytes(b"fixture")
+                (dest / "SHA256SUMS").write_bytes(b"fixture")
+                if app == "launcher":
+                    (dest / "SOURCE_COMMIT").write_bytes(b"fixture")
+                notes = Path("notes/release-notes.json")
+                notes.parent.mkdir()
+                notes.write_text(json.dumps(dict(app=app, source=SHA, tag=tag,
+                                                 previous="v2.1.0-rc.5", text="## Features\n\n- Added.")))
+                r.os.environ["NOTES_SHA256"] = r.digest(notes)
+                with self.assertRaisesRegex(RuntimeError, "stop before upload"):
+                    r.release(app, tag, SHA)
+                payload = json.loads(post.call_args.kwargs["input"])
+                self.assertFalse(payload["generate_release_notes"])
+                base = "https://github.com/" + env["GITHUB_REPOSITORY"]
+                expected = (f"## Features\n\n- Added.\n\n[Source]({base}/tree/{SHA})"
+                            f" · [Build and provenance]({base}/actions/runs/44)")
+                if app == "launcher":
+                    expected += (f" · [Tests]({base}/actions/runs/43)"
+                                 f" · [Verify your download]({base}/blob/{SHA}/.github/RELEASE.md)")
+                self.assertEqual(payload["body"], expected + f" · [Full changelog]({base}/compare/v2.1.0-rc.5...{tag})")
 
     def test_explicit_platforms(self):
         for value in ("", "0", "no"):

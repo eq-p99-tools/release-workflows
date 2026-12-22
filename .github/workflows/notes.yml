@@ -1,0 +1,53 @@
+name: Preview release notes
+on:
+  workflow_call:
+    inputs:
+      app:
+        type: string
+        required: true
+    outputs:
+      artifact:
+        value: ${{ jobs.render.outputs.artifact }}
+      digest:
+        value: ${{ jobs.render.outputs.digest }}
+permissions:
+  contents: read
+jobs:
+  render:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      artifact: ${{ steps.upload.outputs.artifact-id }}
+      digest: ${{ steps.notes.outputs.digest }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: policy
+          persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          sparse-checkout: |
+            changelog.d
+            .github
+          path: source
+          persist-credentials: false
+      - name: Install pinned release tools
+        run: |
+          python3.12 -m venv tools
+          tools/bin/python -I -m pip install --only-binary=:all: --require-hashes -r policy/notes/requirements.txt
+      - id: notes
+        env:
+          APP: ${{ inputs.app }}
+        run: tools/bin/python -I policy/notes.py
+      - id: upload
+        if: github.event_name == 'push' && github.ref_type == 'tag'
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: release-notes-${{ github.run_attempt }}
+          path: release-notes.json
+          if-no-files-found: error
+          retention-days: 7

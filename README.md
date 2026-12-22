@@ -36,8 +36,7 @@ No caller source, cache, or app build runs on a signing runner.
 
 The shared workflow uses npm and the pinned Rust toolchain file for Proxy,
 and pnpm with stable Rust for NinjaLooter. The proxy keeps WebView2 validation
-and version stamping. NinjaLooter uses the checked-in workspace version and
-the cumulative changelog from the tag. The caller owns the tag filter,
+and version stamping. NinjaLooter uses the checked-in workspace version. The caller owns the tag filter,
 version, app tests, packaging scripts and platform setting.
 
 ### EQ Launcher
@@ -103,6 +102,47 @@ Otherwise omit the macos-release artifact.
 Keep intermediate artifact names outside `*-release`. The draft workflow
 generates SHA256SUMS and attests each download and the extracted executable.
 Run announcements only after a maintainer publishes the reviewed draft.
+
+## Release notes
+
+Write the release note alongside the change. Each user-facing PR adds one
+Markdown file to the app's `changelog.d/`. For example, a file named
+`log-folder.feature.md` could contain this line.
+
+> - NinjaLooter now finds the game’s logs automatically when you install it.
+
+Use `<slug>.feature.md` for features, `<slug>.fix.md` for fixes, and
+`<slug>.md` for other changes. Slugs can contain letters, digits, periods,
+underscores and hyphens. Keep names unique. Describe what users can do or
+what changed for them. Existing plain prose gets a bullet automatically.
+
+Call `.github/workflows/notes.yml` from an app's pull request workflow
+with the same `app` key and full policy SHA as its release. It previews
+changed notes in the Actions summary. An internal PR can omit a note.
+A tag push runs the renderer automatically through `draft.yml`.
+
+* For `vX.Y.Z-rc.N`, compare with the highest lower RC number for that
+  version in the tagged commit's ancestry. The first RC compares with
+  the preceding stable tag. Tags count even if the draft is unpublished.
+* Stable versions compare with the latest lower stable ancestor, ignoring
+  every RC. Without a baseline all applicable fragments are included.
+* Unchanged files are skipped. Corrections replace the earlier text.
+  Keep merged fragments tracked. Moving a file to `changelog.d/archive/`
+  with its original name keeps the change in the stable notes without
+  repeating it in the next RC. A deleted fragment is omitted.
+* When adopting mid-series, put previously announced highlights in
+  `changelog.d/rollup/` for the first stable draft only. The optional
+  `.github/RELEASE_FOOTER.md` holds recurring installation guidance.
+
+The read-only job uses the pinned Towncrier dependencies and template in
+`notes/`. It reads Git blobs from the checked revision without importing
+app code. The draft job checks the notes artifact digest, repository app,
+tag and source commit. It adds source, build and comparison links, preserves
+platform guidance, and compares the resulting draft text after upload.
+
+For local testing, install `notes/requirements.txt` with `--require-hashes`
+and `--only-binary=:all:` in an isolated CPython 3.12 environment on
+Linux x64. Run `python -m unittest -v test_notes` from this repository.
 
 ## Windows Authenticode
 
