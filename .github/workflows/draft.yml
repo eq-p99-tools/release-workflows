@@ -22,6 +22,10 @@ jobs:
     with:
       app: ${{ inputs.app }}
 
+  notes:
+    needs: validate
+    uses: ./.github/workflows/notes.yml
+
   attest:
     needs: validate
     runs-on: ubuntu-24.04
@@ -61,7 +65,7 @@ jobs:
           retention-days: 7
 
   draft:
-    needs: [validate, attest]
+    needs: [validate, attest, notes]
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     permissions:
@@ -75,13 +79,11 @@ jobs:
           ref: ${{ job.workflow_sha }}
           path: policy
           persist-credentials: false
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        if: inputs.app == 'launcher' || inputs.app == 'ninjalooter'
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
-          ref: ${{ github.sha }}
-          sparse-checkout: ${{ inputs.app == 'launcher' && '.github' || 'docs/releases' }}
-          path: source
-          persist-credentials: false
+          artifact-ids: ${{ needs.notes.outputs.artifact }}
+          merge-multiple: true
+          path: notes
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           name: reviewed-release
@@ -91,6 +93,7 @@ jobs:
           APP: ${{ inputs.app }}
           INCLUDE_MACOS: ${{ inputs.include-macos }}
           MA_MAC_RECORD_SHA256: ${{ inputs.ma-mac-record-sha256 }}
+          NOTES_SHA256: ${{ needs.notes.outputs.digest }}
           SIGNER_SHA: ${{ job.workflow_sha }}
           CI_RUN: ${{ needs.validate.outputs.ci }}
           GH_TOKEN: ${{ github.token }}

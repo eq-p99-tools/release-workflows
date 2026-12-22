@@ -248,6 +248,21 @@ def verify_file(p, sha):
         time.sleep(delay)
 
 
+def rendered_notes(repo, tag, sha):
+    path = Path("notes/release-notes.json")
+    check(path.is_file() and not path.is_symlink() and path.stat().st_size <= 256000,
+          "Missing or oversized notes artifact")
+    data = path.read_bytes()
+    check(hashlib.sha256(data).hexdigest() == os.environ.get("NOTES_SHA256"), "Wrong notes digest")
+    record = json.loads(data)
+    check((record["source"], record["tag"], record["repository"]) == (sha, tag, repo),
+          "Release notes belong to a different source")
+    previous, text = record["previous"], record["text"]
+    check(not previous or re.fullmatch(VERSION + r"(?:-rc\.\d+)?", previous), "Invalid comparison tag")
+    check(isinstance(text, str) and text.strip() and len(text.encode()) <= 110000, "Empty or oversized notes")
+    return text, previous
+
+
 def release(app, tag, sha):
     repo = os.environ["GITHUB_REPOSITORY"]
     spec = inventory(app, tag)
@@ -278,20 +293,17 @@ def release(app, tag, sha):
         notes = ("This release includes the Windows x64 client and a Linux x86_64 AppImage. "
                  "**Linux and macOS remain unsupported** during development. "
                  "No macOS package is included.\n\n" + notes)
+    text, previous = rendered_notes(repo, tag, sha)
     if app == "launcher":
         ci = str(int(os.environ["CI_RUN"]))
-        notes = Path("source/.github/DRAFT.md").read_text()
-        for k, v in {"TAG": tag, "COMMIT": sha, "BUILD": os.environ["GITHUB_RUN_ID"], "TEST": ci}.items():
-            notes = notes.replace(k + "_HERE", v)
-    if app == "ninjalooter":
-        changelog = Path("source/docs/releases") / (tag[1:].split("-")[0] + ".md")
-        check(changelog.is_file() and not changelog.is_symlink(), "Missing NinjaLooter release notes")
-        text = changelog.read_text(encoding="utf-8").strip()
-        check({"## Features", "## Bugfixes / Minor Changes"} <= set(text.splitlines()), "Incomplete changelog")
-        notes = text + "\n\n" + notes
+        notes += (f" · [Tests]({base}/actions/runs/{ci})"
+                  f" · [Verify your download]({base}/blob/{sha}/.github/RELEASE.md)")
+    if previous:
+        notes += f" · [Full changelog]({base}/compare/{previous}...{tag})"
+    notes = text + "\n\n" + notes
     prerelease = "-" in tag
     body = {"tag_name": tag, "name": title, "target_commitish": sha, "draft": True,
-            "prerelease": prerelease, "body": notes, "generate_release_notes": app == "proxy"}
+            "prerelease": prerelease, "body": notes, "generate_release_notes": False}
     created = json.loads(subprocess.check_output(
         ["gh", "api", "--method", "POST", "repos/" + repo + "/releases", "--input", "-"],
         input=json.dumps(body).encode(), timeout=90))
@@ -318,8 +330,8 @@ def release(app, tag, sha):
             conn.close()
     item = api("releases/" + rid)
     check(item["draft"] and item["tag_name"] == tag and item["prerelease"] == prerelease, "Draft metadata mismatch")
-    if app == "ninjalooter":
-        check(item["name"] == title and item["body"] == notes, "NinjaLooter changelog mismatch")
+    check(item["name"] == title and item["body"].replace("\r\n", "\n") == notes,
+          "Draft release notes mismatch")
     check(api("commits/" + tag)["sha"] == sha, "Published source reference changed")
     check(sorted(a["name"] for a in item["assets"]) == sorted(files), "Unexpected hosted files")
     for a in item["assets"]:

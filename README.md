@@ -36,8 +36,7 @@ No caller source, cache, or app build runs on a signing runner.
 
 The shared workflow uses npm and the pinned Rust toolchain file for Proxy,
 and pnpm with stable Rust for NinjaLooter. The proxy keeps WebView2 validation
-and version stamping. NinjaLooter uses the checked-in workspace version and
-the cumulative changelog from the tag. The caller owns the tag filter,
+and version stamping. NinjaLooter uses the checked-in workspace version. The caller owns the tag filter,
 version, app tests, packaging scripts and platform setting.
 
 ### EQ Launcher
@@ -103,6 +102,44 @@ Otherwise omit the macos-release artifact.
 Keep intermediate artifact names outside `*-release`. The draft workflow
 generates SHA256SUMS and attests each download and the extracted executable.
 Run announcements only after a maintainer publishes the reviewed draft.
+
+## Release notes
+
+Call `.github/workflows/notes.yml` from a pull request workflow with
+`contents: read` and the same pinned revision as the release workflow.
+It takes no inputs. GitHub supplies the repository and commit. The Actions
+summary previews the PR's new and changed notes. Internal changes can skip
+a note. Tag pushes invoke the job through `draft.yml`.
+
+Run `reno new log-folder` in the app repository. Keep the generated name
+in `releasenotes/notes/` and replace the template with the relevant sections.
+Each section is a list of Markdown strings. Use `features`, `fixes` and
+`other`. The renderer adds the headings and bullets.
+
+```yaml
+features:
+  - "Choose a different folder for your logs."
+```
+
+* Keep notes in Git. Each new change gets a new file and unique Reno ID.
+  Reno tracks a note by ID across edits and moves to `notes/archive/`.
+* Each `vX.Y.Z-rc.N` includes changes since the prior RC in that series,
+  starting at the preceding stable release. The stable tag combines the
+  series using Reno's prerelease grouping. Tags count even for drafts.
+* To adopt mid-series, keep highlights from earlier candidates in
+  `releasenotes/notes/rollup/` for the first stable draft only. The optional
+  `.github/RELEASE_FOOTER.md` holds recurring installation guidance.
+
+The read-only job uses Git to identify added or edited files in a PR.
+Reno groups tagged notes by version and parses both previews and releases.
+The job ignores caller config and caches and formats the result as GitHub
+Markdown. The publisher verifies the
+artifact digest, repository, tag and commit before adding download and
+provenance links. It checks the resulting draft text after upload.
+
+Install `notes/requirements.txt` with `--require-hashes --only-binary=:all:`
+in a CPython 3.12 virtual environment on Linux or Windows x64.
+Run `python -m unittest -v test_notes` from this repository.
 
 ## Windows Authenticode
 

@@ -215,10 +215,18 @@ class MaTests(unittest.TestCase):
                 r.release("ma", TAG, SHA)
             post.assert_not_called()
             verify.reset_mock(side_effect=True)
+            notes = Path("notes/release-notes.json")
+            notes.parent.mkdir()
+            notes.write_text(json.dumps(dict(repository=os.environ["GITHUB_REPOSITORY"], source=SHA, tag=TAG, previous="", text="- Example.")))
+            os.environ["NOTES_SHA256"] = r.digest(notes)
             item = {"id": 1, "draft": True, "tag_name": TAG, "prerelease": False, "html_url": "mock",
                     "assets": [{"name": f, "digest": "sha256:" + r.digest(DEST / f), "state": "uploaded"}
                                for f in files]}
-            post.return_value = json.dumps(item).encode()
+            def create(*args, **kwargs):
+                submitted = json.loads(kwargs["input"])
+                item.update(name=submitted["name"], body=submitted["body"])
+                return json.dumps(item).encode()
+            post.side_effect = create
             api.side_effect = [item, {"sha": SHA}]
             def response(name):
                 stream = io.BytesIO(json.dumps({"name": name}).encode())
@@ -238,7 +246,7 @@ class MaTests(unittest.TestCase):
             else:
                 self.assertEqual(
                     body["body"],
-                    "This release includes the Windows x64 client and a Linux x86_64 AppImage. "
+                    "- Example.\n\nThis release includes the Windows x64 client and a Linux x86_64 AppImage. "
                     "**Linux and macOS remain unsupported** during development. "
                     "No macOS package is included.\n\n"
                     f"[Source](https://github.com/eq-p99-tools/eq-client/tree/{SHA}) \u00b7 "
