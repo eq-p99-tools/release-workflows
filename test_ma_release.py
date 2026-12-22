@@ -217,7 +217,7 @@ class MaTests(unittest.TestCase):
             verify.reset_mock(side_effect=True)
             notes = Path("notes/release-notes.json")
             notes.parent.mkdir()
-            notes.write_text(json.dumps(dict(app="ma", source=SHA, tag=TAG, previous="", text="- Example.")))
+            notes.write_text(json.dumps(dict(repository=os.environ["GITHUB_REPOSITORY"], source=SHA, tag=TAG, previous="", text="- Example.")))
             os.environ["NOTES_SHA256"] = r.digest(notes)
             item = {"id": 1, "draft": True, "tag_name": TAG, "prerelease": False, "html_url": "mock",
                     "assets": [{"name": f, "digest": "sha256:" + r.digest(DEST / f), "state": "uploaded"}

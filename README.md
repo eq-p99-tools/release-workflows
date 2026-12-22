@@ -105,44 +105,39 @@ Run announcements only after a maintainer publishes the reviewed draft.
 
 ## Release notes
 
-Write the release note alongside the change. Each user-facing PR adds one
-Markdown file to the app's `changelog.d/`. For example, a file named
-`log-folder.feature.md` could contain this line.
+Call `.github/workflows/notes.yml` from a pull request workflow with
+`contents: read` and the same pinned revision as the release workflow.
+It takes no inputs. GitHub supplies the repository and commit. The Actions
+summary previews the PR's new and changed notes. Internal changes can skip
+a note. Tag pushes invoke the job through `draft.yml`.
 
-> - NinjaLooter now finds the game’s logs automatically when you install it.
+Run `reno new log-folder` in the app repository. Keep the generated name
+in `releasenotes/notes/` and replace the template with the relevant sections.
+Each section is a list of Markdown strings. Use `features`, `fixes` and
+`other`. The renderer adds the headings and bullets.
 
-Use `<slug>.feature.md` for features, `<slug>.fix.md` for fixes, and
-`<slug>.md` for other changes. Slugs can contain letters, digits, periods,
-underscores and hyphens. Keep names unique. Describe what users can do or
-what changed for them. Existing plain prose gets a bullet automatically.
+```yaml
+features:
+  - "Choose a different folder for your logs."
+```
 
-Call `.github/workflows/notes.yml` from an app's pull request workflow
-with the same `app` key and full policy SHA as its release. It previews
-changed notes in the Actions summary. An internal PR can omit a note.
-A tag push runs the renderer automatically through `draft.yml`.
-
-* For `vX.Y.Z-rc.N`, compare with the highest lower RC number for that
-  version in the tagged commit's ancestry. The first RC compares with
-  the preceding stable tag. Tags count even if the draft is unpublished.
-* Stable versions compare with the latest lower stable ancestor, ignoring
-  every RC. Without a baseline all applicable fragments are included.
-* Unchanged files are skipped. Corrections replace the earlier text.
-  Keep merged fragments tracked. Moving a file to `changelog.d/archive/`
-  with its original name keeps the change in the stable notes without
-  repeating it in the next RC. A deleted fragment is omitted.
-* When adopting mid-series, put previously announced highlights in
-  `changelog.d/rollup/` for the first stable draft only. The optional
+* Keep notes in Git. Each new change gets a new file and unique Reno ID.
+  Reno tracks a note by ID across edits and moves to `notes/archive/`.
+* Each `vX.Y.Z-rc.N` includes changes since the prior RC in that series,
+  starting at the preceding stable release. The stable tag combines the
+  series using Reno's prerelease grouping. Tags count even for drafts.
+* To adopt mid-series, keep highlights from earlier candidates in
+  `releasenotes/notes/rollup/` for the first stable draft only. The optional
   `.github/RELEASE_FOOTER.md` holds recurring installation guidance.
 
-The read-only job uses the pinned Towncrier dependencies and template in
-`notes/`. It reads Git blobs from the checked revision without importing
-app code. The draft job checks the notes artifact digest, repository app,
-tag and source commit. It adds source, build and comparison links, preserves
-platform guidance, and compares the resulting draft text after upload.
+The read-only job uses pinned Reno dependencies, ignores caller config
+and caches, and renders GitHub Markdown. The publisher verifies the
+artifact digest, repository, tag and commit before adding download and
+provenance links. It checks the resulting draft text after upload.
 
-For local testing, install `notes/requirements.txt` with `--require-hashes`
-and `--only-binary=:all:` in an isolated CPython 3.12 environment on
-Linux x64. Run `python -m unittest -v test_notes` from this repository.
+Install `notes/requirements.txt` with `--require-hashes --only-binary=:all:`
+in a CPython 3.12 virtual environment on Linux or Windows x64.
+Run `python -m unittest -v test_notes` from this repository.
 
 ## Windows Authenticode
 

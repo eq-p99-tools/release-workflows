@@ -248,14 +248,14 @@ def verify_file(p, sha):
         time.sleep(delay)
 
 
-def rendered_notes(app, tag, sha):
+def rendered_notes(repo, tag, sha):
     path = Path("notes/release-notes.json")
     check(path.is_file() and not path.is_symlink() and path.stat().st_size <= 256000,
           "Missing or oversized notes artifact")
     data = path.read_bytes()
     check(hashlib.sha256(data).hexdigest() == os.environ.get("NOTES_SHA256"), "Wrong notes digest")
     record = json.loads(data)
-    check((record["source"], record["tag"], record["app"]) == (sha, tag, app),
+    check((record["source"], record["tag"], record["repository"]) == (sha, tag, repo),
           "Release notes belong to a different source")
     previous, text = record["previous"], record["text"]
     check(not previous or re.fullmatch(VERSION + r"(?:-rc\.\d+)?", previous), "Invalid comparison tag")
@@ -293,7 +293,7 @@ def release(app, tag, sha):
         notes = ("This release includes the Windows x64 client and a Linux x86_64 AppImage. "
                  "**Linux and macOS remain unsupported** during development. "
                  "No macOS package is included.\n\n" + notes)
-    text, previous = rendered_notes(app, tag, sha)
+    text, previous = rendered_notes(repo, tag, sha)
     if app == "launcher":
         ci = str(int(os.environ["CI_RUN"]))
         notes += (f" · [Tests]({base}/actions/runs/{ci})"

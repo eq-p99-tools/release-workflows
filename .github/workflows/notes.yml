@@ -1,10 +1,6 @@
 name: Preview release notes
 on:
   workflow_call:
-    inputs:
-      app:
-        type: string
-        required: true
     outputs:
       artifact:
         value: ${{ jobs.render.outputs.artifact }}
@@ -31,7 +27,7 @@ jobs:
           ref: ${{ github.sha }}
           fetch-depth: 0
           sparse-checkout: |
-            changelog.d
+            releasenotes
             .github
           path: source
           persist-credentials: false
@@ -40,8 +36,6 @@ jobs:
           python3.12 -m venv tools
           tools/bin/python -I -m pip install --only-binary=:all: --require-hashes -r policy/notes/requirements.txt
       - id: notes
-        env:
-          APP: ${{ inputs.app }}
         run: tools/bin/python -I policy/notes.py
       - id: upload
         if: github.event_name == 'push' && github.ref_type == 'tag'

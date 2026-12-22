@@ -99,7 +99,7 @@ class ReleaseTests(unittest.TestCase):
             notes.parent.mkdir()
             with self.assertRaisesRegex(ValueError, "Missing or oversized"):
                 r.release("ninjalooter", tag, SHA)
-            notes.write_text(json.dumps(dict(app="ninjalooter", source=SHA, tag=tag,
+            notes.write_text(json.dumps(dict(repository=r.os.environ["GITHUB_REPOSITORY"], source=SHA, tag=tag,
                                              previous="", text="## Features\n\n- Test.")))
             with self.assertRaisesRegex(ValueError, "Wrong notes digest"):
                 r.release("ninjalooter", tag, SHA)
@@ -141,7 +141,7 @@ class ReleaseTests(unittest.TestCase):
                     (dest / "SOURCE_COMMIT").write_bytes(b"fixture")
                 notes = Path("notes/release-notes.json")
                 notes.parent.mkdir()
-                notes.write_text(json.dumps(dict(app=app, source=SHA, tag=tag,
+                notes.write_text(json.dumps(dict(repository=r.os.environ["GITHUB_REPOSITORY"], source=SHA, tag=tag,
                                                  previous="v2.1.0-rc.5", text="## Features\n\n- Added.")))
                 r.os.environ["NOTES_SHA256"] = r.digest(notes)
                 with self.assertRaisesRegex(RuntimeError, "stop before upload"):
