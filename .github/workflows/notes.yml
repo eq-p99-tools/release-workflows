@@ -36,6 +36,9 @@ jobs:
           python3.12 -m venv tools
           tools/bin/python -I -m pip install --only-binary=:all: --require-hashes -r policy/notes/requirements.txt
       - id: notes
+        env:
+          TAG: ${{ github.event_name == 'push' && github.ref_type == 'tag' && github.ref_name || '' }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
         run: tools/bin/python -I policy/notes.py
       - id: upload
         if: github.event_name == 'push' && github.ref_type == 'tag'

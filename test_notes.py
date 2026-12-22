@@ -75,6 +75,23 @@ class NoteTests(unittest.TestCase):
         self.assertEqual(result["text"], "## Other changes\n\n- Literal {{ 2+2 }} · é")
         self.assertEqual(notes.collect(self.root, head, "example/test", pr_base=head)["text"], "")
 
+    def test_preview_and_release_use_the_same_reno_parser(self):
+        path = "releasenotes/notes/water-0000000000000007.yaml"
+        self.write(path, "fixes:\n  - |-\n    Swim again.\n    - Keep breathing.")
+        head = self.commit("v2.0.0-rc.1")
+        preview = notes.collect(self.root, head, "any/project", pr_base=self.base)
+        release = notes.collect(self.root, head, "any/project", "v2.0.0-rc.1")
+        self.assertEqual(preview["text"], release["text"])
+        self.assertEqual(preview["text"], "## Fixes\n\n- Swim again.\n  - Keep breathing.")
+
+        archive = self.root / "releasenotes/notes/archive"
+        archive.mkdir()
+        (self.root / path).rename(archive / Path(path).name)
+        folded = self.commit("v2.0.0-rc.2")
+        self.assertFalse(notes.collect(self.root, folded, "any/project", pr_base=head)["text"])
+        self.assertEqual(notes.collect(self.root, self.commit("v2.0.0-rc.3"), "any/project",
+                                       "v2.0.0-rc.3")["previous"], "v2.0.0-rc.2")
+
     def test_bad_paths_and_collisions(self):
         self.write("releasenotes/notes/nested/bad-0000000000000006.yaml", "- Unexpected path.")
         head = self.commit("nested")

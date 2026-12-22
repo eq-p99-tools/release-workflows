@@ -130,8 +130,10 @@ features:
   `releasenotes/notes/rollup/` for the first stable draft only. The optional
   `.github/RELEASE_FOOTER.md` holds recurring installation guidance.
 
-The read-only job uses pinned Reno dependencies, ignores caller config
-and caches, and renders GitHub Markdown. The publisher verifies the
+The read-only job uses Git to identify added or edited files in a PR.
+Reno groups tagged notes by version and parses both previews and releases.
+The job ignores caller config and caches and formats the result as GitHub
+Markdown. The publisher verifies the
 artifact digest, repository, tag and commit before adding download and
 provenance links. It checks the resulting draft text after upload.
 
