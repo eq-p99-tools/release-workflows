@@ -2,9 +2,18 @@ name: Validate release tag
 on:
   workflow_call:
     inputs:
-      app:
+      branch:
+        description: Branch that must contain the tag. Defaults to the caller's default branch
         type: string
-        required: true
+        default: ""
+      version-manifest:
+        description: Cargo manifest whose version must match the tag, or none when the build stamps the version
+        type: string
+        default: Cargo.toml
+      ci-workflow:
+        description: Workflow file that must have passed for this commit on a push to the branch
+        type: string
+        default: ""
     outputs:
       source:
         value: ${{ jobs.validate.outputs.source }}
@@ -14,8 +23,6 @@ on:
         value: ${{ jobs.validate.outputs.version }}
       ci:
         value: ${{ jobs.validate.outputs.ci }}
-      pattern:
-        value: ${{ jobs.validate.outputs.pattern }}
 permissions:
   contents: read
   actions: read
@@ -27,7 +34,6 @@ jobs:
       tag: ${{ steps.check.outputs.tag }}
       version: ${{ steps.check.outputs.version }}
       ci: ${{ steps.check.outputs.ci }}
-      pattern: ${{ steps.check.outputs.pattern }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -42,6 +48,8 @@ jobs:
           persist-credentials: false
       - id: check
         env:
-          APP: ${{ inputs.app }}
+          BRANCH: ${{ inputs.branch }}
+          VERSION_MANIFEST: ${{ inputs.version-manifest }}
+          CI_WORKFLOW: ${{ inputs.ci-workflow }}
           GH_TOKEN: ${{ github.token }}
         run: python3 -I policy/release.py validate

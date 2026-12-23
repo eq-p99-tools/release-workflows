@@ -2,15 +2,40 @@ name: Attest packages and prepare an unpublished draft
 on:
   workflow_call:
     inputs:
-      app:
+      files:
+        description: Exact release file names in checksum order, one per line. {tag} and {version} are replaced
         type: string
         required: true
-      include-macos:
-        description: Require the signed universal DMG in addition to Windows and Linux
+      executable:
+        description: Name of the only file inside the Windows ZIP. Required when files lists a ZIP
+        type: string
+        default: ""
+      artifacts:
+        description: Name or pattern of the artifacts that hold exactly these files
+        type: string
+        default: "*-release"
+      title:
+        description: Release title. {tag} and {version} are replaced
+        type: string
+        default: "{version}"
+      source-commit-file:
+        description: Add a SOURCE_COMMIT file holding the tagged revision
         type: boolean
-        required: true
-      ma-mac-record-sha256:
-        description: SHA-256 of the verified native MA receipt when shipping a universal DMG
+        default: false
+      verify-guide:
+        description: Path in the caller to instructions for verifying a download, linked from the notes
+        type: string
+        default: ""
+      branch:
+        description: Branch that must contain the tag. Defaults to the caller's default branch
+        type: string
+        default: ""
+      version-manifest:
+        description: Cargo manifest whose version must match the tag, or none when the build stamps the version
+        type: string
+        default: Cargo.toml
+      ci-workflow:
+        description: Workflow file that must have passed for this commit on a push to the branch
         type: string
         default: ""
 permissions:
@@ -20,7 +45,9 @@ jobs:
   validate:
     uses: ./.github/workflows/validate.yml
     with:
-      app: ${{ inputs.app }}
+      branch: ${{ inputs.branch }}
+      version-manifest: ${{ inputs.version-manifest }}
+      ci-workflow: ${{ inputs.ci-workflow }}
 
   notes:
     needs: validate
@@ -43,13 +70,13 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
-          pattern: ${{ needs.validate.outputs.pattern }}
-          path: ${{ inputs.app == 'ma' && 'inputs/ma-release' || 'inputs' }}
+          pattern: ${{ inputs.artifacts }}
+          path: inputs
       - name: Verify the exact file set and prepare release checksums
         env:
-          APP: ${{ inputs.app }}
-          INCLUDE_MACOS: ${{ inputs.include-macos }}
-          MA_MAC_RECORD_SHA256: ${{ inputs.ma-mac-record-sha256 }}
+          FILES: ${{ inputs.files }}
+          EXECUTABLE: ${{ inputs.executable }}
+          SOURCE_COMMIT_FILE: ${{ inputs.source-commit-file }}
         run: python3 -I policy/release.py prepare
       - uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a # v3
         with:
@@ -90,10 +117,13 @@ jobs:
           path: reviewed
       - name: Verify provenance and upload the same bytes to a new draft
         env:
-          APP: ${{ inputs.app }}
-          INCLUDE_MACOS: ${{ inputs.include-macos }}
-          MA_MAC_RECORD_SHA256: ${{ inputs.ma-mac-record-sha256 }}
+          FILES: ${{ inputs.files }}
+          EXECUTABLE: ${{ inputs.executable }}
+          SOURCE_COMMIT_FILE: ${{ inputs.source-commit-file }}
+          TITLE: ${{ inputs.title }}
+          VERIFY_GUIDE: ${{ inputs.verify-guide }}
           NOTES_SHA256: ${{ needs.notes.outputs.digest }}
+          SIGNER_REPOSITORY: ${{ job.workflow_repository }}
           SIGNER_SHA: ${{ job.workflow_sha }}
           CI_RUN: ${{ needs.validate.outputs.ci }}
           GH_TOKEN: ${{ github.token }}

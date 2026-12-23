@@ -14,6 +14,10 @@ inputs:
     description: Comma-separated additional Rust target triples
     required: false
     default: ''
+  cache-branch:
+    description: Branch whose runs save the dependency cache. Defaults to the repository's default branch
+    required: false
+    default: ''
   shared-key:
     description: Optional shared dependency cache name in place of the job ID
     required: false
@@ -67,14 +71,8 @@ runs:
         cache-workspace-crates: 'false'
         cache-bin: 'false'
         cache-on-failure: 'false'
-        # MA's full Linux CI only runs on demand. Its dispatch may seed main.
+        # Manual runs count too, for suites that only run on demand.
         # The cache action saves in a successful job post-step only.
         save-if: >-
-          ${{ (github.event_name == 'push' &&
-               ((github.ref == 'refs/heads/main' &&
-                 (github.repository == 'eq-p99-tools/eq-client' ||
-                  github.repository == 'eq-p99-tools/eq-launcher' ||
-                  github.repository == 'eq-p99-tools/p99-login-proxy')) ||
-                (github.repository == 'eq-p99-tools/ninjalooter' && github.ref == 'refs/heads/rust'))) ||
-              (github.event_name == 'workflow_dispatch' && github.repository == 'eq-p99-tools/eq-client' &&
-               github.ref == 'refs/heads/main') }}
+          ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+              github.ref == format('refs/heads/{0}', inputs.cache-branch || github.event.repository.default_branch) }}
