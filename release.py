@@ -55,7 +55,8 @@ def identity(env):
           "Only tag pushes are accepted")
     check(env["GITHUB_REF_PROTECTED"] == "true", "Protect version tags before releasing")
     check(re.fullmatch(r"[0-9a-f]{40}", sha), "Invalid source revision")
-    patterns = {"launcher": VERSION + rf"(?:-rc\.{N})?", "ma": VERSION,
+    stable_or_rc = VERSION + rf"(?:-rc\.{N})?"
+    patterns = {"launcher": stable_or_rc, "ma": stable_or_rc,
                 "ninjalooter": rf"v(?:[2-9]|[1-9][0-9]+)\.{N}\.{N}(?:-rc\.{N})?",
                 "proxy": rf"v2\.{N}\.{N}(?:-(?:[A-Za-z-]+|{N})(?:\.(?:[A-Za-z-]+|{N}))*)?"}
     check(re.fullmatch(patterns[app], tag), "Unsupported release version")

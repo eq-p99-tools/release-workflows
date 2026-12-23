@@ -10,7 +10,7 @@ separate maintainer decision. No workflow in this repository creates a tag.
 | Caller | App key | Version rule | Required branch history |
 | --- | --- | --- | --- |
 | eq-launcher | launcher | vX.Y.Z or vX.Y.Z-rc.N | main, successful push CI |
-| eq-client | ma | vX.Y.Z | main, workspace version |
+| eq-client | ma | vX.Y.Z or vX.Y.Z-rc.N | main, workspace version |
 | p99-login-proxy | proxy | v2.Y.Z with optional prerelease | main, caller stamps version |
 | ninjalooter | ninjalooter | vX.Y.Z or vX.Y.Z-rc.N, major 2 or later | rust during the Python migration, then main |
 

@@ -30,28 +30,30 @@ def checksums(folder, names):
     (folder / "SHA256SUMS").write_bytes(data.encode())
 
 
-def write_meta(doc):
+def write_meta(doc, files=FILES):
     (INPUT / META).write_bytes((json.dumps(doc, indent=2) + "\n").encode())
-    checksums(INPUT, FILES[:-1])
+    checksums(INPUT, files[:-1])
 
 
-def fixture():
+def fixture(tag=TAG):
+    files = [name.replace(TAG, tag) for name in FILES]
     INPUT.mkdir(parents=True)
     (INPUT / "LICENSE").write_bytes(b"license")
     (INPUT / "THIRD-PARTY-NOTICES.md").write_bytes(b"notices")
     (INPUT / "SOURCE_COMMIT").write_bytes((SHA + "\n").encode())
     assets = []
     for name, target, fmt, data in [
-        (EXE, "x86_64-pc-windows-msvc", "exe", b"MZwindows"),
-        (IMAGE, "x86_64-unknown-linux-gnu", "appimage", b"\x7fELF\x02\x01\x01\x00AI\x02linux"),
+        (files[0], "x86_64-pc-windows-msvc", "exe", b"MZwindows"),
+        (files[1], "x86_64-unknown-linux-gnu", "appimage", b"\x7fELF\x02\x01\x01\x00AI\x02linux"),
     ]:
         (INPUT / name).write_bytes(data)
         digest = hashlib.sha256(data).hexdigest()
         assets.append({"target": target, "triples": [target], "format": fmt, "name": name,
                        "size": len(data), "sha256": digest,
                        "executable": {"path": name, "size": len(data), "sha256": digest}})
-    write_meta({"schema": 1, "product": "eq-client", "version": "0.2.0", "tag": TAG,
-                "commit": SHA, "run_id": "42", "assets": assets})
+    write_meta({"schema": 1, "product": "eq-client", "version": tag[1:], "tag": tag,
+                "commit": SHA, "run_id": "42", "assets": assets}, files)
+    return files
 
 
 class MaTests(unittest.TestCase):
@@ -202,24 +204,28 @@ class MaTests(unittest.TestCase):
         fixture()
         self.check_draft(FILES)
 
-    def check_draft(self, files):
-        r.prepare("ma", TAG, SHA, INPUT.parent, DEST, Path("reviewed/binaries"))
+    def test_ma_rc_is_a_prerelease_draft_with_versioned_assets(self):
+        tag = "v0.1.2-rc.1"
+        self.check_draft(fixture(tag), tag=tag, prerelease=True)
+
+    def check_draft(self, files, *, tag=TAG, prerelease=False):
+        r.prepare("ma", tag, SHA, INPUT.parent, DEST, Path("reviewed/binaries"))
         with patch.object(r, "check_remote"), patch.object(r, "verify_file") as verify, \
                 patch.object(r.subprocess, "check_output") as post, \
                 patch.object(r.http.client, "HTTPSConnection") as connection, patch.object(r, "api") as api:
             with patch.dict(os.environ, GITHUB_RUN_ID="43"), self.assertRaisesRegex(ValueError, "metadata"):
-                r.release("ma", TAG, SHA)
+                r.release("ma", tag, SHA)
             verify.assert_not_called()
             verify.side_effect = [None] * (len(files) - 1) + [ValueError("unattested")]
             with self.assertRaisesRegex(ValueError, "unattested"):
-                r.release("ma", TAG, SHA)
+                r.release("ma", tag, SHA)
             post.assert_not_called()
             verify.reset_mock(side_effect=True)
             notes = Path("notes/release-notes.json")
             notes.parent.mkdir()
-            notes.write_text(json.dumps(dict(repository=os.environ["GITHUB_REPOSITORY"], source=SHA, tag=TAG, previous="", text="- Example.")))
+            notes.write_text(json.dumps(dict(repository=os.environ["GITHUB_REPOSITORY"], source=SHA, tag=tag, previous="", text="- Example.")))
             os.environ["NOTES_SHA256"] = r.digest(notes)
-            item = {"id": 1, "draft": True, "tag_name": TAG, "prerelease": False, "html_url": "mock",
+            item = {"id": 1, "draft": True, "tag_name": tag, "prerelease": prerelease, "html_url": "mock",
                     "assets": [{"name": f, "digest": "sha256:" + r.digest(DEST / f), "state": "uploaded"}
                                for f in files]}
             def create(*args, **kwargs):
@@ -233,12 +239,12 @@ class MaTests(unittest.TestCase):
                 stream.status = 201
                 return stream
             connection.return_value.getresponse.side_effect = [response(f) for f in files]
-            r.release("ma", TAG, SHA)
+            r.release("ma", tag, SHA)
             self.assertEqual([c.args for c in verify.call_args_list], [(DEST / f, SHA) for f in files])
             body = json.loads(post.call_args.kwargs["input"])
             self.assertTrue(body["draft"])
-            self.assertFalse(body["prerelease"])
-            self.assertEqual(body["name"], "Marginal Advantage v0.2.0")
+            self.assertIs(body["prerelease"], prerelease)
+            self.assertEqual(body["name"], f"Marginal Advantage {tag}")
             if DMG in files:
                 self.assertIn("universal macOS", body["body"])
                 self.assertNotIn("No macOS", body["body"])
@@ -256,10 +262,10 @@ class MaTests(unittest.TestCase):
                        for c in connection.return_value.request.call_args_list}
             self.assertEqual(set(uploads), set(files))
             self.assertEqual(uploads[META], "application/json")
-            self.assertEqual(uploads[IMAGE], "application/vnd.appimage")
+            self.assertEqual(uploads[IMAGE.replace(TAG, tag)], "application/vnd.appimage")
             if DMG in files:
                 self.assertEqual(uploads[DMG], "application/x-apple-diskimage")
-            self.assertEqual(uploads[EXE], "application/octet-stream")
+            self.assertEqual(uploads[EXE.replace(TAG, tag)], "application/octet-stream")
 
     @unittest.skipUnless(os.environ.get("EQ_CLIENT_CHECKOUT"), "needs a trusted local eq-client checkout")
     def test_real_stage_command(self):

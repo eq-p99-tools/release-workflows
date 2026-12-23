@@ -22,7 +22,8 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual((app, branch), ("proxy", "main"))
 
     def test_refs(self):
-        for app, tag in (("launcher", "v0.1.0-rc.2"), ("ma", "v1.2.3"), ("proxy", "v2.0.0-rc.1"),
+        for app, tag in (("launcher", "v0.1.0-rc.2"), ("ma", "v1.2.3"), ("ma", "v0.1.2-rc.1"),
+                         ("proxy", "v2.0.0-rc.1"),
                          ("ninjalooter", "v2.0.0-rc.1"), ("ninjalooter", "v10.0.1")):
             env = environment(app, tag)
             self.assertEqual(r.identity(env)[2], tag)
@@ -31,7 +32,8 @@ class ReleaseTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     r.identity(dict(env, **{key: value}))
         for app, tag in (("launcher", "v01.2.3"), ("launcher", "v1.0.0-rc1"),
-                         ("proxy", "v1.2.3"), ("ma", "v1.2.3-beta"), ("ma", "v1.2.3\n"),
+                         ("proxy", "v1.2.3"), ("ma", "v1.2.3-beta"), ("ma", "v1.2.3-rc.01"),
+                         ("ma", "v1.2.3-rc1"), ("ma", "v1.2.3-rc.1+local"), ("ma", "v1.2.3\n"),
                          ("ninjalooter", "v1.18.5"), ("ninjalooter", "v2.0.0-rc1"),
                          ("ninjalooter", "v2.0.0-rc.01"), ("ninjalooter", "v2.0.0-beta")):
             with self.assertRaises(ValueError):
