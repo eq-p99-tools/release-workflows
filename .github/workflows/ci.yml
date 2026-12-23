@@ -9,7 +9,7 @@ jobs:
   windows-signing-tests:
     runs-on: windows-2025
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - shell: pwsh
@@ -24,7 +24,7 @@ jobs:
         run: |
           test "$SHARED_REPOSITORY" = "$GITHUB_REPOSITORY"
           test "$SHARED_COMMIT" = "$GITHUB_SHA"
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Install the same release tools used for drafts
@@ -37,14 +37,14 @@ jobs:
     if: vars.ENABLE_MACOS == 'true'
     runs-on: macos-15
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - run: python3 -B -m unittest -v test_entitlements
   rust-ci-smoke:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Create a disposable workspace
