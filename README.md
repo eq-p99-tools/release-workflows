@@ -1,107 +1,128 @@
 # Desktop release workflows
 
 These workflows build a reviewable chain from a protected version tag to an
-unpublished GitHub release. Launcher and MA Client own their native builds.
-Proxy and NinjaLooter share the Tauri release workflow.
-The shared code checks the tag, verifies package layouts, signs Mac disk
-images, attests downloads and checks the bytes on GitHub. Publication is a
-separate maintainer decision. No workflow in this repository creates a tag.
+unpublished GitHub release. The shared code checks the tag, verifies the exact
+file list, signs Windows executables and Mac disk images, attests downloads and
+checks the bytes on GitHub. Publication is a separate maintainer decision.
+No workflow in this repository creates a tag.
 
-| Caller | App key | Version rule | Required branch history |
-| --- | --- | --- | --- |
-| eq-launcher | launcher | vX.Y.Z or vX.Y.Z-rc.N | main, successful push CI |
-| eq-client | ma | vX.Y.Z or vX.Y.Z-rc.N | main, workspace version |
-| p99-login-proxy | proxy | v2.Y.Z with optional prerelease | main, caller stamps version |
-| ninjalooter | ninjalooter | vX.Y.Z or vX.Y.Z-rc.N, major 2 or later | rust during the Python migration, then main |
+Nothing here knows which applications use it. Names, branches, file lists and
+exceptions belong in the caller's workflow, so a new application or a changed
+package needs no change in this repository. Add an input only for a choice
+that any caller could make, and never a check for a particular repository.
+
+## Rules for every caller
+
+* A release starts from the push of a protected `vX.Y.Z` or `vX.Y.Z-rc.N` tag.
+  A candidate becomes a prerelease. Narrow the versions further with the
+  caller's own tag filter, such as `v2.*`.
+* The tagged commit must be on `branch`, or on the caller's default branch
+  when that input is empty.
+* The version in `version-manifest` must match the tag. The default is the
+  root `Cargo.toml`. Workspace inheritance is followed. Pass `none` only when
+  the build stamps the version from the tag.
+* `ci-workflow` optionally names a workflow file, such as `ci.yml`, whose
+  latest push run for that commit on the branch must have succeeded.
+
+These inputs exist on both [validate.yml](.github/workflows/validate.yml) and
+[draft.yml](.github/workflows/draft.yml). Pass the same values to both.
+
+## Draft inputs
+
+Call `draft.yml` after every build has succeeded.
+
+| Input | Meaning |
+| --- | --- |
+| `files` | Every release file in checksum order, one name per line |
+| `executable` | The only file inside the Windows ZIP. Required exactly when `files` lists a ZIP |
+| `artifacts` | Name or pattern of the workflow artifacts to collect, `*-release` by default |
+| `title` | Release title, the version by default |
+| `source-commit-file` | Add a `SOURCE_COMMIT` file with the tagged revision |
+| `verify-guide` | Path in the caller to download verification instructions, linked from the notes |
+
+`{tag}` and `{version}` (the tag without its v) are replaced in `files`,
+`executable` and `title`. For example, a caller that builds its own packages
+and includes a Mac disk image only when enabled can use this job.
+
+```yaml
+draft:
+  needs: [validate, package]
+  permissions:
+    contents: write
+    actions: read
+    id-token: write
+    attestations: write
+  uses: eq-p99-tools/release-workflows/.github/workflows/draft.yml@FULL_COMMIT_SHA
+  with:
+    title: Example {tag}
+    executable: example.exe
+    files: |
+      example-{tag}-windows-x64.zip
+      example-{tag}-linux-x64.AppImage
+      ${{ vars.ENABLE_MACOS == 'true' && 'example-{tag}-macos-universal.dmg' || '' }}
+```
+
+The artifacts must hold exactly the listed files. Blank lines are ignored.
+Keep intermediate artifact names outside the `artifacts` pattern.
+
+* A ZIP must contain only `executable` at its root. The extracted executable
+  is attested along with the ZIP.
+* `SHA256SUMS` is generated in the order of `files`. When the caller lists
+  its own, it must cover every other listed file in that order.
+* A `SOURCE_COMMIT` supplied by the caller must hold the tagged revision.
+  A generated one is attested but left out of the checksums.
+* Any other file, such as a license or the caller's own metadata, is released
+  and attested as is. The caller checks its contents before uploading it.
+
+Put recurring notes about supported platforms in the caller's
+`.github/RELEASE_FOOTER.md`.
 
 ## Platform selection
 
-Windows and Linux are required. Each app passes the boolean
-`include-macos: ${{ vars.ENABLE_MACOS == 'true' }}` to its release workflow.
-Set the **repository** Actions variable `ENABLE_MACOS` to `true` to restore
-that app's macOS checks, packaging, signing and notarization. Leave it unset
-to omit the Mac jobs. This repository uses its own variable for native tests.
-Both attestation and draft creation reject unexpected or missing packages.
-A failed or cancelled Mac build never becomes a two-platform release.
+An optional platform is the caller's choice. Pass a boolean such as
+`include-macos: ${{ vars.ENABLE_MACOS == 'true' }}` to the Tauri workflow, or
+add the file to `files` with the same condition as above. Make the draft job
+require success from each enabled build. A failed or cancelled build then
+never becomes a smaller release. This repository uses its own `ENABLE_MACOS`
+variable for native tests.
 
-### Tauri apps
+## Tauri apps
 
-Proxy and NinjaLooter pin [tauri-release.yml](.github/workflows/tauri-release.yml)
-from a tag-only caller. Pass `app` (`proxy` or `ninjalooter`) and
-`include-macos`. Grant contents write, actions read, attestations write
-and id-token write to that call. Each job narrows its own permissions.
-The caller's protected environments hold its signing credentials.
-The signing jobs check out only this repository at the workflow revision.
-No caller source, cache, or app build runs on a signing runner.
-
-The shared workflow uses npm and the pinned Rust toolchain file for Proxy,
-and pnpm with stable Rust for NinjaLooter. The proxy keeps WebView2 validation
-and version stamping. NinjaLooter uses the checked-in workspace version. The caller owns the tag filter,
-version, app tests, packaging scripts and platform setting.
-
-### EQ Launcher
-
-Use `app: launcher` for both reusable workflows. The Windows build must
-check the executable's `--version` output against the tag and source commit
-before signing. Package only the signed `eq-launcher.exe` at the root of
-`eq-launcher-vX.Y.Z-windows-x64.zip` in the `package-Windows` artifact.
-The draft workflow generates a separate `SOURCE_COMMIT` from the validated
-revision and attests it alongside the downloads and extracted executable.
-
-### Marginal Advantage
-
-Use `app: ma` for both reusable workflows. After the Windows signing and
-verification job and the **entire** Linux AppImage workflow (including all
-smoke tests) succeed, run a read-only collection job in the verified source
-checkout. Download that run's `windows-x64` and `linux-x64-appimage` artifacts
-into separate directories. Pass the jobs' `signed-sha256` and `digest` outputs
-to `contrib/release_metadata.py stage` with the validated tag, commit and
-`GITHUB_RUN_ID`. See the [client staging instructions](https://github.com/eq-p99-tools/eq-client/blob/main/contrib/release-metadata.md#staging-windows-and-linux-together).
-
-Upload the contents of the fresh output directory as a single `ma-release`
-artifact. For example, a two-platform `v0.2.0` draft requires exactly these seven files.
-
-1. `eq-client-v0.2.0-x86_64-pc-windows-msvc.exe`
-2. `eq-client-v0.2.0-x86_64-unknown-linux-gnu.AppImage`
-3. `LICENSE`
-4. `THIRD-PARTY-NOTICES.md`
-5. `SOURCE_COMMIT`
-6. `eq-client-release.json`
-7. `SHA256SUMS`
-
-The shared workflow checks the first six files against the ordered,
-LF-terminated checksum list. It reconstructs the exact schema 1 JSON emitted
-by the client (UTF-8, two-space indentation, final LF) from the tag, source,
-run ID and measured Windows and Linux downloads. For both targets the installed
-executable is the download itself. All seven files receive attestations and
-are verified again before draft creation. The Windows-only bootstrap release
-remains unchanged. For a signed DMG see [universal releases](#universal-marginal-advantage-disk-image).
-
-For an offline compatibility test, set `EQ_CLIENT_CHECKOUT` to the absolute
-path of a trusted client checkout and run `python3 -B -m unittest -v test_ma_release`.
-This invokes the real staging command on synthetic binaries without launching them.
-
-### NinjaLooter
-
-Use `app: ninjalooter` with the Tauri release workflow. Push a protected tag only
-after the Python release and announcement triggers have been retired for Rust
-tags. While the default branch is `master` or `rust`, the tagged commit must
-be on `rust`. Once the default is `main`, it must be on `main`. The workspace
-version must match the tag without its leading v. The `ninjalooter` package in
-`src-tauri/Cargo.toml` must inherit that version.
-
-With macOS enabled, `v2.0.0-rc.1` requires all three artifacts below.
-Otherwise omit the macos-release artifact.
+Pin [tauri-release.yml](.github/workflows/tauri-release.yml) from a tag-only
+caller. Grant contents write, actions read, attestations write and id-token
+write to that call. Each job narrows its own permissions. It checks, builds,
+signs and drafts with these files, where `binary` is `example`.
 
 | Artifact | Only file |
 | --- | --- |
-| windows-release | `ninjalooter-2.0.0-rc.1.zip` containing only the signed `ninjalooter-2.0.0-rc.1.exe` at the root |
-| linux-release | `ninjalooter-2.0.0-rc.1-x86_64.AppImage` |
-| macos-release | `ninjalooter-2.0.0-rc.1-universal.dmg` |
+| windows-release | `example-2.0.0-rc.1.zip` containing only the signed `example-2.0.0-rc.1.exe` at the root |
+| linux-release | `example-2.0.0-rc.1-x86_64.AppImage` |
+| macos-release | `example-2.0.0-rc.1-universal.dmg`, with `include-macos` |
 
-Keep intermediate artifact names outside `*-release`. The draft workflow
-generates SHA256SUMS and attests each download and the extracted executable.
-Run announcements only after a maintainer publishes the reviewed draft.
+```yaml
+jobs:
+  release:
+    uses: eq-p99-tools/release-workflows/.github/workflows/tauri-release.yml@FULL_COMMIT_SHA
+    permissions:
+      contents: write
+      actions: read
+      id-token: write
+      attestations: write
+    with:
+      binary: example
+      bundle-name: Example
+      bundle-id: org.example.app
+      package-manager: npm
+      include-macos: ${{ vars.ENABLE_MACOS == 'true' }}
+```
+
+The remaining inputs are optional and described in the workflow. The caller
+provides `scripts/build-appimage.sh`. By default `src-tauri/Cargo.toml` must
+match the tag. With `stamp-version` the caller's
+`scripts/stamp-release-version.mjs` sets the version from `RELEASE_VERSION`
+instead. The caller's protected environments hold its signing credentials.
+The signing jobs check out only this repository at the workflow revision.
+No caller source, cache, or app build runs on a signing runner.
 
 ## Release notes
 
@@ -153,13 +174,11 @@ in ordinary pull request or branch checks.
 1. Protect the release tag pattern against unauthorized creation, changes and
    deletion. Trigger the caller on tag pushes only. Pin every shared reference
    to the same reviewed 40-character commit. Review dependency update PRs as a group.
-2. Call `.github/workflows/validate.yml` with the app key and read access to
-   contents and actions. Use the returned `source`, `tag` and `version` in build
-   jobs. The source must be reachable from the selected branch.
-3. Build on hosted runners with read permissions. Match the artifact directories
-   and filenames in [inventory](release.py). The MA job supplies its own verified
-   checksum file. For launcher and proxy, preserve the ZIP, AppImage and DMG
-   order. Keep intermediate artifacts outside the release pattern.
+2. Call `.github/workflows/validate.yml` with read access to contents and
+   actions. Use the returned `source`, `tag` and `version` in build jobs.
+3. Build on hosted runners with read permissions. Check that each executable
+   reports the tag and source before signing it. Upload the final files under
+   the names passed to the draft job.
 4. On macOS use the [signing action](actions/sign-macos/action.yml) in a fresh
    job protected by the caller's `macos-signing` environment. Restrict the
    environment to protected release tags. Review the source and workflow pins
@@ -167,9 +186,9 @@ in ordinary pull request or branch checks.
    deployment approval. Prepare the volume and app before
    the action and run product tests afterward. The action must be the only step
    receiving the three secrets. It requires a disposable GitHub-hosted Mac.
-5. Call `.github/workflows/draft.yml` with the same app key after all checks
-   and builds, passing the required `include-macos` flag. Grant that call actions read, contents write, attestations write
-   and id-token write. Its jobs separate provenance issuance from the release
+5. Call `.github/workflows/draft.yml` with the [draft inputs](#draft-inputs)
+   after all checks and builds. Grant that call actions read, contents write,
+   attestations write and id-token write. Its jobs separate provenance issuance from the release
    writer. The writer verifies every attestation before uploading a new draft.
    It refuses existing releases. Inspect a partial draft after any failed upload.
 6. Review the draft and verify the downloads before publication. Preserve the
@@ -190,7 +209,7 @@ and verifies Gatekeeper before exposing the final DMG.
 
 Omit the optional `entitlements` input to request no exceptions. To enable
 boolean entitlements, put a JSON array of names under `with` in the caller.
-For example, the proxy requests these two hardened runtime exceptions.
+For example, an app that needs JIT can request two hardened runtime exceptions.
 
 ```yaml
 with:
@@ -226,18 +245,6 @@ gh attestation verify "$FILE" --repo "$REPO" \
 Run `python3 -B -m unittest -v` with Python 3.11 or newer to exercise each
 layout, unexpected files, invalid refs and checksum substitutions offline.
 
-### Universal Marginal Advantage disk image
-
-For three-platform MA drafts the caller passes the SHA-256 of the exact
-post-install Mac receipt as `ma-mac-record-sha256`. Both jobs then require
-the universal DMG immediately after the AppImage in the checksum list.
-Each job reconstructs the receipt from the measured DMG, fixed bundle path,
-source and installed executable fields and checks the independent digest.
-The receipt stays private to the run. All eight public files require signed
-provenance before upload. Callers omitting the input retain the seven-file
-inventory and cannot include a DMG.
-
-
 ## Rust CI for pull requests and development branches
 
 Use these composite actions in ordinary checks after checking out the
@@ -258,7 +265,7 @@ honor `rust-toolchain.toml` or name an exact version. `components` and
 that share compatible dependencies and compiler settings.
 
 The second step is for Tauri apps. It installs WebKit dependencies on
-Ubuntu and runs formatting, locked tests and Clippy. NinjaLooter sets
+Ubuntu and runs formatting, locked tests and Clippy. Set
 `linux-audio-xdo: 'true'` to install ALSA and libxdo too. Each caller
 owns its matrix and platform checks. Use `tauri-frontend` with
 `manager: npm` or `manager: pnpm` and `check: 'true'` for frontend CI.
@@ -267,12 +274,11 @@ the same libraries without running the workspace checks again.
 
 ### Cache ownership
 
-Pull requests restore dependencies without saving a cache. Successful
-pushes to `main` warm the launcher, MA Client and proxy caches. MA Client
-also runs its full suite manually, so a dispatch on `main` may save a
-cache. NinjaLooter uses `rust` during the rewrite. Update the writer
-branch when it moves to `main`. Tags skip the cache. Each repository
-retains its own caches under GitHub's size and inactivity limits.
+Pull requests restore dependencies without saving a cache. Successful pushes
+and manual runs on the repository's default branch save one. Pass
+`cache-branch` to `rust-ci` when development happens on another branch.
+Tags skip the cache. Each repository retains its own caches under GitHub's
+size and inactivity limits.
 
 Keep workspace crates, installed Cargo binaries, release outputs and
 signing material out of the cache. Compare cold and warm builds on the

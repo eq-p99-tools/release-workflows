@@ -13,7 +13,7 @@ SCRIPT = Path(__file__).parent / "actions/sign-macos/entitlements.py"
 spec = importlib.util.spec_from_file_location("entitlements", SCRIPT)
 ent = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(ent)
-PROXY = ["com.apple.security.cs.allow-jit", "com.apple.security.cs.allow-unsigned-executable-memory"]
+JIT = ["com.apple.security.cs.allow-jit", "com.apple.security.cs.allow-unsigned-executable-memory"]
 
 
 class EntitlementTests(unittest.TestCase):
@@ -23,8 +23,8 @@ class EntitlementTests(unittest.TestCase):
             for raw in ("", "[]", "{}"):
                 ent.write_request(path, ent.requested(raw))
                 self.assertFalse(path.exists())
-            ent.write_request(path, ent.requested(json.dumps(PROXY)))
-            self.assertEqual(plistlib.loads(path.read_bytes()), dict.fromkeys(PROXY, True))
+            ent.write_request(path, ent.requested(json.dumps(JIT)))
+            self.assertEqual(plistlib.loads(path.read_bytes()), dict.fromkeys(JIT, True))
 
     def test_other_callers_choose_their_own_permissions(self):
         values = {"org.example.groups": ["a", "b"], "org.example.flag": False, "org.example.value": 12}
@@ -62,7 +62,7 @@ class EntitlementTests(unittest.TestCase):
             source.write_text("int main(void) { return 0; }\n")
             subprocess.run(["clang", "-arch", "arm64", "-arch", "x86_64", str(source),
                             "-o", str(binary)], check=True)
-            for i, names in enumerate([[], PROXY, []]):
+            for i, names in enumerate([[], JIT, []]):
                 plist = Path(d) / f"{i}.plist"
                 expected = ent.requested(json.dumps(names))
                 ent.write_request(plist, expected)

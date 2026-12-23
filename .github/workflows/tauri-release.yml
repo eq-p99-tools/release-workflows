@@ -2,21 +2,69 @@ name: Build, sign and draft a Tauri release
 on:
   workflow_call:
     inputs:
-      app:
+      binary:
+        description: Main executable name without an extension. Release files are named after it
+        type: string
+        required: true
+      bundle-name:
+        description: Tauri productName, used for the macOS app and volume
+        type: string
+        required: true
+      bundle-id:
+        description: Expected macOS bundle identifier
+        type: string
+        required: true
+      package-manager:
+        description: npm or pnpm
         type: string
         required: true
       include-macos:
         type: boolean
         required: true
+      title:
+        description: Release title. {tag} and {version} are replaced
+        type: string
+        default: "{version}"
+      branch:
+        description: Branch that must contain the tag. Defaults to the caller's default branch
+        type: string
+        default: ""
+      toolchain:
+        description: Rust channel, exact version, or file to use the caller's rust-toolchain.toml
+        type: string
+        default: stable
+      stamp-version:
+        description: Run scripts/stamp-release-version.mjs in place of requiring src-tauri/Cargo.toml to match the tag
+        type: boolean
+        default: false
+      windows-test-args:
+        description: Arguments for cargo test on Windows
+        type: string
+        default: --workspace --locked
+      webview2-bootstrapper:
+        description: Download the verified Microsoft installer to src-tauri/resources/webview2 before the Windows build
+        type: boolean
+        default: false
+      linux-audio-xdo:
+        description: Install the ALSA and libxdo development headers on Linux
+        type: boolean
+        default: false
+      macos-build-script:
+        description: Script that runs tauri build for macOS with the arguments it is given
+        type: string
+        default: ""
+      macos-entitlements:
+        description: JSON array or object of entitlements for the macOS app
+        type: string
+        default: "[]"
 
 permissions:
   contents: read
 
-# Validation binds the two fixed application profiles to their own caller and tag.
 env:
-  BINARY: ${{ inputs.app == 'proxy' && 'P99LoginProxy' || 'ninjalooter' }}
-  BUNDLE: ${{ inputs.app == 'proxy' && 'P99 Login Proxy' || 'NinjaLooter' }}
-  BUNDLE_ID: ${{ inputs.app == 'proxy' && 'com.p99loginproxy.app' || 'org.eq-p99-tools.ninjalooter' }}
+  BINARY: ${{ inputs.binary }}
+  BUNDLE: ${{ inputs.bundle-name }}
+  BUNDLE_ID: ${{ inputs.bundle-id }}
 
 jobs:
   validate-tag:
@@ -25,7 +73,8 @@ jobs:
       contents: read
       actions: read
     with:
-      app: ${{ (inputs.app == 'proxy' || inputs.app == 'ninjalooter') && inputs.app || 'invalid' }}
+      branch: ${{ inputs.branch }}
+      version-manifest: ${{ inputs.stamp-version && 'none' || 'src-tauri/Cargo.toml' }}
 
   quality:
     needs: validate-tag
@@ -45,15 +94,15 @@ jobs:
           persist-credentials: false
       - uses: ./.release-policy/actions/rust-ci
         with:
-          toolchain: ${{ inputs.app == 'proxy' && 'file' || 'stable' }}
+          toolchain: ${{ inputs.toolchain }}
           components: rustfmt, clippy
       - uses: ./.release-policy/actions/tauri-frontend
         with:
-          manager: ${{ inputs.app == 'ninjalooter' && 'pnpm' || 'npm' }}
+          manager: ${{ inputs.package-manager }}
           check: 'true'
       - uses: ./.release-policy/actions/tauri-checks
         with:
-          linux-audio-xdo: ${{ inputs.app == 'ninjalooter' }}
+          linux-audio-xdo: ${{ inputs.linux-audio-xdo }}
 
   build-windows:
     outputs:
@@ -67,15 +116,15 @@ jobs:
       - *shared-policy
       - uses: ./.release-policy/actions/rust-ci
         with:
-          toolchain: ${{ inputs.app == 'proxy' && 'file' || 'stable' }}
+          toolchain: ${{ inputs.toolchain }}
           targets: x86_64-pc-windows-msvc
       - &install-frontend
         uses: ./.release-policy/actions/tauri-frontend
         with:
-          manager: ${{ inputs.app == 'ninjalooter' && 'pnpm' || 'npm' }}
-          stamp: ${{ inputs.app == 'proxy' }}
+          manager: ${{ inputs.package-manager }}
+          stamp: ${{ inputs.stamp-version }}
       - name: Download WebView2 bootstrapper
-        if: inputs.app == 'proxy'
+        if: inputs.webview2-bootstrapper
         shell: pwsh
         run: |
           $dest = "src-tauri/resources/webview2/MicrosoftEdgeWebview2Setup.exe"
@@ -86,25 +135,27 @@ jobs:
           if ($signature.Status -ne "Valid" -or $subject -notmatch '(^|,\s*)CN=Microsoft Corporation(,|$)') {
             throw "WebView2 bootstrapper signature is not valid Microsoft code: status=$($signature.Status), subject=$subject"
           }
-      # Stamping changes the proxy workspace version before this test updates Cargo.lock.
-      - name: Windows read-only regression test
-        if: inputs.app == 'proxy'
-        run: cargo test -p proxy-core clears_readonly_without_spawning_a_console_process
-      - name: NinjaLooter Windows tests
-        if: inputs.app == 'ninjalooter'
-        run: cargo test --workspace --locked
+      # Stamping changes the workspace version, so those callers can't pass --locked here.
+      - name: Windows tests
+        shell: bash
+        env:
+          TEST_ARGS: ${{ inputs.windows-test-args }}
+        run: |
+          read -r -a args <<< "$TEST_ARGS"
+          cargo test "${args[@]}"
       - name: Build portable executable
         shell: bash
+        env:
+          MANAGER: ${{ inputs.package-manager }}
         run: |
-          if [[ "$BINARY" == P99LoginProxy ]]; then
-            npm run tauri build -- --target x86_64-pc-windows-msvc --no-bundle
-          else
-            pnpm tauri build --target x86_64-pc-windows-msvc --no-bundle
-          fi
+          case "$MANAGER" in
+            npm) npm run tauri build -- --target x86_64-pc-windows-msvc --no-bundle ;;
+            pnpm) pnpm tauri build --target x86_64-pc-windows-msvc --no-bundle ;;
+          esac
       - name: Stage unsigned Windows executable
         id: unsigned
         env:
-          WINDOWS_EXE: ${{ inputs.app == 'proxy' && 'P99LoginProxy' || 'ninjalooter' }}-${{ needs.validate-tag.outputs.version }}.exe
+          WINDOWS_EXE: ${{ inputs.binary }}-${{ needs.validate-tag.outputs.version }}.exe
         shell: pwsh
         run: |
           $dir = New-Item -ItemType Directory -Path "$env:RUNNER_TEMP/unsigned"
@@ -114,7 +165,7 @@ jobs:
           "Unsigned Windows executable SHA-256 $hash" >> $env:GITHUB_STEP_SUMMARY
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: unsigned-${{ inputs.app }}-windows
+          name: unsigned-windows
           path: ${{ runner.temp }}/unsigned/
           if-no-files-found: error
           retention-days: 1
@@ -128,14 +179,14 @@ jobs:
       contents: read
       id-token: write
     env:
-      WINDOWS_EXE: ${{ inputs.app == 'proxy' && 'P99LoginProxy' || 'ninjalooter' }}-${{ needs.validate-tag.outputs.version }}.exe
+      WINDOWS_EXE: ${{ inputs.binary }}-${{ needs.validate-tag.outputs.version }}.exe
       RELEASE_VERSION: ${{ needs.validate-tag.outputs.version }}
     steps:
       # Isolate signing from repository code, build tools and executable smoke tests.
       - *shared-policy
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: unsigned-${{ inputs.app }}-windows
+          name: unsigned-windows
           path: unsigned
       - name: Verify the approved build digest
         shell: pwsh
@@ -206,11 +257,11 @@ jobs:
       - *shared-policy
       - uses: ./.release-policy/actions/rust-ci
         with:
-          toolchain: ${{ inputs.app == 'proxy' && 'file' || 'stable' }}
+          toolchain: ${{ inputs.toolchain }}
           targets: x86_64-unknown-linux-gnu
       - uses: ./.release-policy/actions/tauri-checks
         with:
-          linux-audio-xdo: ${{ inputs.app == 'ninjalooter' }}
+          linux-audio-xdo: ${{ inputs.linux-audio-xdo }}
           dependencies-only: 'true'
       - *install-frontend
       - name: Build AppImage
@@ -244,22 +295,28 @@ jobs:
       - *shared-policy
       - uses: ./.release-policy/actions/rust-ci
         with:
-          toolchain: ${{ inputs.app == 'proxy' && 'file' || 'stable' }}
+          toolchain: ${{ inputs.toolchain }}
           targets: aarch64-apple-darwin,x86_64-apple-darwin
       - name: Test the pinned Rust toolchain on macOS
         run: |
           cargo test --workspace --locked
       - *install-frontend
       - name: Build the unsigned universal Tauri app
-        if: inputs.app == 'proxy'
-        run: bash scripts/build-macos-dmg.sh --bundles app --no-sign
+        shell: bash
         env:
           CI: "true"
-      - name: Build the unsigned universal Tauri app
-        if: inputs.app == 'ninjalooter'
-        run: pnpm tauri build --target universal-apple-darwin --bundles app --no-sign
-        env:
-          CI: "true"
+          MANAGER: ${{ inputs.package-manager }}
+          SCRIPT: ${{ inputs.macos-build-script }}
+        run: |
+          set -euo pipefail
+          if [[ -n "$SCRIPT" ]]; then
+            bash "$SCRIPT" --bundles app --no-sign
+          else
+            case "$MANAGER" in
+              npm) npm run tauri build -- --target universal-apple-darwin --bundles app --no-sign ;;
+              pnpm) pnpm tauri build --target universal-apple-darwin --bundles app --no-sign ;;
+            esac
+          fi
       - name: Check the unsigned app layout
         shell: bash
         run: |
@@ -271,7 +328,7 @@ jobs:
           lipo "$app/Contents/MacOS/$BINARY" -verify_arch arm64 x86_64
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: unsigned-${{ inputs.app }}-macos
+          name: unsigned-macos
           path: target/universal-apple-darwin/release/bundle/macos/${{ env.BUNDLE }}.app
           if-no-files-found: error
           retention-days: 1
@@ -291,7 +348,7 @@ jobs:
       - *shared-policy
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: unsigned-${{ inputs.app }}-macos
+          name: unsigned-macos
           path: volume/${{ env.BUNDLE }}.app
       - name: Check bundle identity and restore the main executable mode
         shell: bash
@@ -317,11 +374,7 @@ jobs:
           volume-name: ${{ env.BUNDLE }}
           output-dmg: ${{ github.workspace }}/${{ env.BINARY }}-${{ env.RELEASE_VERSION }}-universal.dmg
           expected-team-id: ${{ vars.APPLE_TEAM_ID }}
-          # The proxy needs JIT. NinjaLooter runs JavaScript out of process.
-          entitlements: >-
-            ${{ inputs.app == 'proxy' &&
-                '["com.apple.security.cs.allow-jit","com.apple.security.cs.allow-unsigned-executable-memory"]' ||
-                '[]' }}
+          entitlements: ${{ inputs.macos-entitlements }}
         env:
           MACOS_CERTIFICATE_P12_BASE64: ${{ secrets.MACOS_CERTIFICATE_P12_BASE64 }}
           MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
@@ -370,5 +423,11 @@ jobs:
       id-token: write
       attestations: write
     with:
-      app: ${{ inputs.app }}
-      include-macos: ${{ inputs.include-macos }}
+      title: ${{ inputs.title }}
+      branch: ${{ inputs.branch }}
+      version-manifest: ${{ inputs.stamp-version && 'none' || 'src-tauri/Cargo.toml' }}
+      executable: ${{ inputs.binary }}-{version}.exe
+      files: |
+        ${{ inputs.binary }}-{version}.zip
+        ${{ inputs.binary }}-{version}-x86_64.AppImage
+        ${{ inputs.include-macos && format('{0}-{1}-universal.dmg', inputs.binary, '{version}') || '' }}
