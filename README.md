@@ -11,6 +11,9 @@ exceptions belong in the caller's workflow, so a new application or a changed
 package needs no change in this repository. Add an input only for a choice
 that any caller could make, and never a check for a particular repository.
 
+Before you send a change, read [AGENTS.md](AGENTS.md), also if a coding agent writes
+it for you.
+
 ## Rules for every caller
 
 * A release starts from the push of a protected `vX.Y.Z` or `vX.Y.Z-rc.N` tag.
