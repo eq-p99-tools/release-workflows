@@ -89,7 +89,8 @@ actionlint
 ```
 
 On Windows, use the PowerShell form of the first. The third needs Windows.
-[actionlint](https://github.com/rhysd/actionlint) must be 1.7.12 or newer. It does not know `job.workflow_repository` and `job.workflow_sha` yet, and should report nothing else.
+[actionlint](https://github.com/rhysd/actionlint) must be 1.7.12 or newer. It does not know
+`job.workflow_repository` and `job.workflow_sha` yet, and should report nothing else.
 The automatic checks run all but actionlint. On a first pull request they wait for a maintainer, so
 run what you can yourself.
 
