@@ -16,12 +16,20 @@ none of them, trusts nothing it is given, and stops when anything is not exactly
 
 ## Set up
 
-You need Python 3.12 on Linux or Windows x64:
+You need Python 3.12 on Linux or Windows x64. On Linux:
 
 ```console
 python3.12 -m venv ../release-tools
 ../release-tools/bin/python -I -m pip install --only-binary=:all: --require-hashes -r notes/requirements.txt
 ../release-tools/bin/python -B -m unittest -v
+```
+
+In PowerShell on Windows:
+
+```powershell
+py -3.12 -m venv ..\release-tools
+..\release-tools\Scripts\python.exe -I -m pip install --only-binary=:all: --require-hashes -r notes/requirements.txt
+..\release-tools\Scripts\python.exe -B -m unittest -v
 ```
 
 The tests work offline. They need no secret, tag or release, and neither do you. Never create a
@@ -80,8 +88,8 @@ pwsh -NoProfile -File actions/sign-windows/test.ps1
 actionlint
 ```
 
-The third needs Windows. [actionlint](https://github.com/rhysd/actionlint) must be 1.7.12 or newer.
-It does not know `job.workflow_repository` and `job.workflow_sha` yet, and should report nothing else.
+On Windows, use the PowerShell form of the first. The third needs Windows.
+[actionlint](https://github.com/rhysd/actionlint) must be 1.7.12 or newer. It does not know `job.workflow_repository` and `job.workflow_sha` yet, and should report nothing else.
 The automatic checks run all but actionlint. On a first pull request they wait for a maintainer, so
 run what you can yourself.
 
