@@ -20,6 +20,7 @@ import zipfile
 N = r"(?:0|[1-9][0-9]*)"
 VERSION = rf"v{N}\.{N}\.{N}(?:-rc\.{N})?"
 SUMS, SOURCE = "SHA256SUMS", "SOURCE_COMMIT"
+MAC_SUMS = "SHA256SUMS-macos"
 
 
 def check(condition, message):
@@ -184,10 +185,10 @@ def prepare(tag, sha, inputs, dest, binaries):
     check_records(dest, names, sha)
 
 
-def verify_file(p, sha):
+def verify_file(p, sha, workflow="draft"):
     for delay in [5, 15, 30, 60, 0]:
         cmd = ["gh", "attestation", "verify", str(p), "--repo", os.environ["GITHUB_REPOSITORY"],
-               "--signer-workflow", os.environ["SIGNER_REPOSITORY"] + "/.github/workflows/draft.yml",
+               "--signer-workflow", os.environ["SIGNER_REPOSITORY"] + f"/.github/workflows/{workflow}.yml",
                "--signer-digest", os.environ["SIGNER_SHA"], "--source-ref", os.environ["GITHUB_REF"],
                "--source-digest", sha, "--deny-self-hosted-runners"]
         if subprocess.run(cmd, timeout=90).returncode == 0:
@@ -211,11 +212,109 @@ def rendered_notes(repo, tag, sha):
     return text, previous
 
 
+def upload(repo, rid, p):
+    types = {".zip": "application/zip", ".AppImage": "application/vnd.appimage",
+             ".dmg": "application/x-apple-diskimage", ".exe": "application/octet-stream",
+             ".json": "application/json"}
+    name = p.name
+    mime = types.get(p.suffix, "text/plain")
+    conn = http.client.HTTPSConnection("uploads.github.com", timeout=300)
+    try:
+        with p.open("rb") as content:
+            conn.request("POST", f"/repos/{repo}/releases/{rid}/assets?name={name}", content, {
+                "Authorization": "Bearer " + os.environ["GH_TOKEN"],
+                "User-Agent": "release-workflows",
+                "Content-Length": str(p.stat().st_size), "Content-Type": mime,
+            })
+            response = conn.getresponse()
+            check(response.status == 201, f"Upload of {name} failed ({response.status})")
+            check(json.load(response)["name"] == name, "GitHub changed an asset name")
+    finally:
+        conn.close()
+
+
+def macos_name(tag):
+    name = file_name(os.environ["LATE_MACOS"], tag)
+    check(name.endswith(".dmg"), "Expected a disk image")
+    return name
+
+
+def macos_notice(tag, sha, original):
+    """Bind the opt-in to the same run, policy pin and initial asset digests across attempts."""
+    dmg = macos_name(tag)
+    env = os.environ
+    identity = [env["GITHUB_REPOSITORY"], tag, sha, env["GITHUB_RUN_ID"],
+                env["SIGNER_REPOSITORY"], env["SIGNER_SHA"], dmg, sorted(original)]
+    fingerprint = hashlib.sha256(json.dumps(identity).encode()).hexdigest()
+    return (f"The signed Mac download (`{dmg}`) and its checksum (`{MAC_SUMS}`) may arrive later.\n"
+            f"<!-- late-macos {fingerprint} -->")
+
+
+def macos_inputs(tag):
+    # Reject empty or multiple IDs before the download step can expand them.
+    for key in ("RELEASE_ID", "ARTIFACT_ID"):
+        check(re.fullmatch(r"[1-9][0-9]*", os.environ[key]), f"Invalid {key}")
+    check(re.fullmatch(r"[0-9a-f]{64}", os.environ["DMG_SHA256"]), "Invalid signing job digest")
+    return macos_name(tag)
+
+
+def prepare_macos(tag, root):
+    dmg = macos_inputs(tag)
+    exact(root, [dmg])
+    sums = checksums(root, [dmg])
+    check(sums == f"{os.environ['DMG_SHA256']}  {dmg}\n".encode(), "Signing job digest mismatch")
+    (root / MAC_SUMS).write_bytes(sums)
+    return [root / MAC_SUMS, root / dmg]
+
+
+def missing_macos(tag, sha, rid, files):
+    check(api("commits/" + tag)["sha"] == sha, "Tag target changed")
+    item = api("releases/" + rid)
+    check(str(item["id"]) == rid and item["tag_name"] == tag, "Wrong release")
+    assets = {a["name"]: a for a in item["assets"]}
+    check(len(assets) == len(item["assets"]), "Duplicate release assets")
+    check(all(a["state"] == "uploaded" for a in assets.values()), "Incomplete release asset")
+    missing = []
+    for p in files:
+        if (existing := assets.pop(p.name, None)) is None:
+            missing.append(p)
+        else:
+            check(existing["size"] == p.stat().st_size and existing["digest"] == "sha256:" + digest(p),
+                  f"Different bytes already present for {p.name}")
+    initial = [(name, a["digest"]) for name, a in assets.items()]
+    notice = macos_notice(tag, sha, initial)
+    check(item["body"].replace("\r\n", "\n").rstrip().endswith("\n\n" + notice),
+          "Missing or changed Mac opt-in, release identity or original assets")
+    if missing:
+        check(item.get("immutable") is not True, "Cannot add Mac files to an immutable release")
+        check(item.get("immutable") is False, "Cannot verify release mutability")
+    return missing
+
+
+def attach_macos(tag, sha, root):
+    files = prepare_macos(tag, root)
+    for p in files:
+        verify_file(p, sha, "late-macos")
+    rid = os.environ["RELEASE_ID"]
+    # The checksum goes first. Recheck identity and all bytes after each POST.
+    missing = missing_macos(tag, sha, rid, files)
+    for p in files:
+        if p in missing:
+            upload(os.environ["GITHUB_REPOSITORY"], rid, p)
+            missing = missing_macos(tag, sha, rid, files)
+            check(p not in missing, f"Missing hosted file {p.name}")
+    check(not missing, "Missing Mac files")
+
+
 def release(tag, sha):
     repo = os.environ["GITHUB_REPOSITORY"]
     dest, binaries = Path("reviewed/files"), Path("reviewed/binaries")
     names, exe = packages(tag)
     files = names + generated(names)
+    if os.environ.get("LATE_MACOS"):
+        macos_name(tag)
+        check(not any(n.lower().endswith(".dmg") or n.lower() == MAC_SUMS.lower() for n in files),
+              "Mac download and checksum names are reserved")
     if exe:
         exact(binaries, [exe])
         verify_file(binaries / exe, sha)
@@ -237,6 +336,9 @@ def release(tag, sha):
     if previous:
         notes += f" \u00b7 [Full changelog]({base}/compare/{previous}...{tag})"
     notes = text + "\n\n" + notes
+    if os.environ.get("LATE_MACOS"):
+        original = [(name, "sha256:" + digest(dest / name)) for name in files]
+        notes += "\n\n" + macos_notice(tag, sha, original)
     prerelease = "-" in tag
     body = {"tag_name": tag, "name": title, "target_commitish": sha, "draft": True,
             "prerelease": prerelease, "body": notes, "generate_release_notes": False}
@@ -245,25 +347,8 @@ def release(tag, sha):
         input=json.dumps(body).encode(), timeout=90))
     check(created["draft"] and created["tag_name"] == tag, "Unexpected release")
     rid = str(int(created["id"]))
-    types = {".zip": "application/zip", ".AppImage": "application/vnd.appimage",
-             ".dmg": "application/x-apple-diskimage", ".exe": "application/octet-stream",
-             ".json": "application/json"}
     for name in files:
-        p = dest / name
-        mime = types.get(p.suffix, "text/plain")
-        conn = http.client.HTTPSConnection("uploads.github.com", timeout=300)
-        try:
-            with p.open("rb") as content:
-                conn.request("POST", f"/repos/{repo}/releases/{rid}/assets?name={name}", content, {
-                    "Authorization": "Bearer " + os.environ["GH_TOKEN"],
-                    "User-Agent": "release-workflows",
-                    "Content-Length": str(p.stat().st_size), "Content-Type": mime,
-                })
-                response = conn.getresponse()
-                check(response.status == 201, f"Upload of {name} failed ({response.status})")
-                check(json.load(response)["name"] == name, "GitHub changed an asset name")
-        finally:
-            conn.close()
+        upload(repo, rid, dest / name)
     item = api("releases/" + rid)
     check(item["draft"] and item["tag_name"] == tag and item["prerelease"] == prerelease, "Draft metadata mismatch")
     check(item["name"] == title and item["body"].replace("\r\n", "\n") == notes,
@@ -273,6 +358,7 @@ def release(tag, sha):
     for a in item["assets"]:
         p = dest / a["name"]
         check(a["state"] == "uploaded" and a["digest"] == "sha256:" + digest(p), "Hosted digest mismatch")
+    output(release_id=rid)
     with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as out:
         print(f"Verified unpublished [draft {tag}]({item['html_url']}) from {sha}.", file=out)
 
@@ -285,6 +371,12 @@ if __name__ == "__main__":
     elif mode == "prepare":
         Path("reviewed").mkdir()
         prepare(tag, sha, Path("inputs"), Path("reviewed/files"), Path("reviewed/binaries"))
+    elif mode == "macos-inputs":
+        macos_inputs(tag)
+    elif mode == "macos-prepare":
+        prepare_macos(tag, Path("signed"))
+    elif mode == "macos-attach":
+        attach_macos(tag, sha, Path("signed"))
     elif mode == "draft":
         release(tag, sha)
     else:

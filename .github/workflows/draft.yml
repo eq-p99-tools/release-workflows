@@ -1,7 +1,15 @@
 name: Attest packages and prepare an unpublished draft
 on:
   workflow_call:
+    outputs:
+      release-id:
+        description: ID of the verified draft, also valid after publication
+        value: ${{ jobs.draft.outputs.release-id }}
     inputs:
+      late-macos:
+        description: Reserve one signed .dmg for late-macos.yml. Accepts {tag} and {version}
+        type: string
+        default: ""
       files:
         description: Exact release file names in checksum order, one per line. {tag} and {version} are replaced
         type: string
@@ -95,6 +103,8 @@ jobs:
     needs: [validate, attest, notes]
     runs-on: ubuntu-24.04
     timeout-minutes: 35
+    outputs:
+      release-id: ${{ steps.create.outputs.release_id }}
     permissions:
       contents: write
       actions: read
@@ -116,7 +126,9 @@ jobs:
           name: reviewed-release
           path: reviewed
       - name: Verify provenance and upload the same bytes to a new draft
+        id: create
         env:
+          LATE_MACOS: ${{ inputs.late-macos }}
           FILES: ${{ inputs.files }}
           EXECUTABLE: ${{ inputs.executable }}
           SOURCE_COMMIT_FILE: ${{ inputs.source-commit-file }}

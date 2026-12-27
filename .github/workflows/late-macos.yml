@@ -1,0 +1,80 @@
+name: Attest and append the signed Mac disk image
+on:
+  workflow_call:
+    inputs:
+      release-id:
+        description: Verified draft ID from draft.yml in this run
+        required: true
+        type: string
+      artifact-id:
+        description: ID from the successful signing job, containing only the signed disk image
+        required: true
+        type: string
+      dmg:
+        description: The late-macos name reserved in draft.yml
+        required: true
+        type: string
+      sha256:
+        description: Lowercase SHA-256 of the final disk image from the signing job
+        required: true
+        type: string
+permissions: {}
+env:
+  RELEASE_ID: ${{ inputs.release-id }}
+  ARTIFACT_ID: ${{ inputs.artifact-id }}
+  LATE_MACOS: ${{ inputs.dmg }}
+  DMG_SHA256: ${{ inputs.sha256 }}
+jobs:
+  attest:
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: policy
+          persist-credentials: false
+      - name: Require the draft and the signing job receipts before downloading
+        run: python3 -I policy/release.py macos-inputs
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          artifact-ids: ${{ inputs.artifact-id }}
+          merge-multiple: true
+          path: signed
+      - name: Check signed bytes and write the separate checksum
+        run: python3 -I policy/release.py macos-prepare
+      - uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a # v3
+        with:
+          subject-path: signed/*
+
+  attach:
+    needs: attest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    permissions:
+      actions: read
+      contents: write
+      attestations: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: policy
+          persist-credentials: false
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          artifact-ids: ${{ inputs.artifact-id }}
+          merge-multiple: true
+          path: signed
+      - name: Verify both attestations and add only missing assets to this release
+        env:
+          SIGNER_REPOSITORY: ${{ job.workflow_repository }}
+          SIGNER_SHA: ${{ job.workflow_sha }}
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I policy/release.py macos-attach
