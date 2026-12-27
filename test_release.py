@@ -25,7 +25,7 @@ STAGED = dict(FILES="tool-{tag}.exe\ntool-{tag}.AppImage\nLICENSE\nSOURCE_COMMIT
 def environment(tag=TAG, **inputs):
     return {"GITHUB_SHA": SHA, "GITHUB_REF": "refs/tags/" + tag, "GITHUB_REF_NAME": tag,
             "GITHUB_EVENT_NAME": "push", "GITHUB_REF_PROTECTED": "true", "GITHUB_REPOSITORY": "someone/demo",
-            "GITHUB_RUN_ID": "42", "GH_TOKEN": "mock", "GITHUB_STEP_SUMMARY": "summary",
+            "GITHUB_RUN_ID": "42", "GITHUB_OUTPUT": "output", "GH_TOKEN": "mock", "GITHUB_STEP_SUMMARY": "summary",
             "TITLE": "{version}", "VERSION_MANIFEST": "Cargo.toml", **inputs}
 
 
@@ -304,6 +304,16 @@ class DraftTests(Workspace):
                          f" \u00b7 [Build and provenance]({base}/actions/runs/42)")
         self.assertEqual([types[f] for f in self.names], ["application/octet-stream", "application/vnd.appimage",
                          "text/plain", "text/plain", "application/json", "text/plain"])
+
+    def test_announce_the_delayed_download_even_before_it_exists(self):
+        self.staged()
+        os.environ.update(LATE_MACOS="demo-{tag}.dmg",
+                          SIGNER_REPOSITORY="shared/workflows", SIGNER_SHA="c" * 40)
+        r.prepare(TAG, SHA, Path("inputs"), DEST, BINARIES)
+        self.notes()
+        body, types = self.draft(self.names, [DEST / f for f in self.names])
+        self.assertIn("may arrive later", body["body"])
+        self.assertNotIn(f"demo-{TAG}.dmg", types)
 
     def test_changed_files_are_refused_before_attestation_checks(self):
         self.staged()

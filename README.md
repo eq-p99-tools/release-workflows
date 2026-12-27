@@ -32,7 +32,7 @@ These inputs exist on both [validate.yml](.github/workflows/validate.yml) and
 
 ## Draft inputs
 
-Call `draft.yml` after every build has succeeded.
+Call `draft.yml` after every build listed in `files` has succeeded.
 
 | Input | Meaning |
 | --- | --- |
@@ -41,10 +41,11 @@ Call `draft.yml` after every build has succeeded.
 | `artifacts` | Name or pattern of the workflow artifacts to collect, `*-release` by default |
 | `title` | Release title, the version by default |
 | `source-commit-file` | Add a `SOURCE_COMMIT` file with the tagged revision |
+| `late-macos` | Optional name of a signed DMG to add later, empty by default |
 | `verify-guide` | Path in the caller to download verification instructions, linked from the notes |
 
 `{tag}` and `{version}` (the tag without its v) are replaced in `files`,
-`executable` and `title`. For example, a caller that builds its own packages
+`executable`, `late-macos` and `title`. For example, a caller that builds its own packages
 and includes a Mac disk image only when enabled can use this job.
 
 ```yaml
@@ -88,6 +89,59 @@ add the file to `files` with the same condition as above. Make the draft job
 require success from each enabled build. A failed or cancelled build then
 never becomes a smaller release. This repository uses its own `ENABLE_MACOS`
 variable for native tests.
+
+### Optional later Mac download
+
+For independent schedules, reserve the Mac file through `late-macos` on
+`draft.yml`. Keep the Mac job out of the draft and collection dependencies
+and its artifact outside their download patterns. Leave the DMG out of
+`files`, the initial metadata and `SHA256SUMS`. For example, replace the
+conditional DMG line above with this input alongside `files`.
+
+```yaml
+late-macos: ${{ vars.ENABLE_MACOS == 'true' && 'example-{tag}-macos-universal.dmg' || '' }}
+```
+
+Run the Mac job only when enabled. After successful testing, signing,
+notarization and verification, upload **only** the final DMG. Export the
+upload's artifact ID as `artifact-id` and the final file's lowercase SHA-256
+as `sha256` from that job. Gate the following separate job on success, using
+the same workflow commit as the draft.
+
+```yaml
+add-macos:
+  needs: [validate, draft, macos]
+  if: success() && vars.ENABLE_MACOS == 'true'
+  permissions:
+    contents: write
+    actions: read
+    id-token: write
+    attestations: write
+  uses: eq-p99-tools/release-workflows/.github/workflows/late-macos.yml@FULL_COMMIT_SHA
+  with:
+    release-id: ${{ needs.draft.outputs.release-id }}
+    artifact-id: ${{ needs.macos.outputs.artifact-id }}
+    dmg: example-{tag}-macos-universal.dmg
+    sha256: ${{ needs.macos.outputs.sha256 }}
+```
+
+A queued job leaves the download pending. A failed test or signature leaves a
+failed job for review. Neither path adds a file or delays the initial draft.
+Check runner allocation and the Mac job logs to distinguish them. Keep the
+signed artifact and every input needed to retry that job for at least
+30 days. Use **Re-run failed jobs** on the original tag run. A fresh draft
+attempt will refuse an existing release.
+
+The `release-id` output identifies the verified draft even after a person
+publishes it. Preserve the final notice and its HTML comment when reviewing
+the release. They bind the reserved name, repository, source, tag, shared
+pin, run ID and original asset digests. The late job verifies this binding
+and the tag target, then adds only `SHA256SUMS-macos` and the DMG. Each
+upload is checked on GitHub. A retry accepts identical files and adds a
+missing companion. A conflicting or incomplete asset requires review. No
+existing asset, text or publication state is changed. If publishing locks
+the release, wait for the Mac files before publishing. Immutable releases
+cannot accept missing assets.
 
 ## Tauri apps
 
@@ -244,6 +298,9 @@ gh attestation verify "$FILE" --repo "$REPO" \
   --signer-digest "$WORKFLOW_SHA" --source-ref "refs/tags/$TAG" \
   --source-digest "$SOURCE" --deny-self-hosted-runners
 ```
+
+For a late Mac download, verify both files with `late-macos.yml` in place
+of `draft.yml`, then run `sha256sum -c SHA256SUMS-macos` in their directory.
 
 Run `python3 -B -m unittest -v` with Python 3.11 or newer to exercise each
 layout, unexpected files, invalid refs and checksum substitutions offline.
